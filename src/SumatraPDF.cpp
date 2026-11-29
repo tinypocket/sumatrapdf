@@ -6222,8 +6222,8 @@ static bool IsUiLayoutEq(UILayout* s1, UILayout* s2) {
            s1->isToolbarVisible == s2->isToolbarVisible && s1->tocVisible == s2->tocVisible &&
            s1->showFavorites == s2->showFavorites && s1->favoritesAsTab == s2->favoritesAsTab &&
            s1->showMenuBarRebar == s2->showMenuBarRebar && s1->railVisible == s2->railVisible &&
-           s1->touchSidebarCollapsed == s2->touchSidebarCollapsed && s1->aiChatVisible == s2->aiChatVisible &&
-           s1->aiChatDx == s2->aiChatDx;
+           s1->phoneLayout == s2->phoneLayout && s1->touchSidebarCollapsed == s2->touchSidebarCollapsed &&
+           s1->aiChatVisible == s2->aiChatVisible && s1->aiChatDx == s2->aiChatDx;
 }
 
 static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
@@ -6251,6 +6251,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
     curState.favoritesAsTab = favAsTabNow;
     curState.showMenuBarRebar = IsShowingMenuBarRebar(win);
     curState.railVisible = IsRailVisible(win);
+    curState.phoneLayout = IsPhoneLayout(win);
     curState.touchSidebarCollapsed = win->touchSidebarCollapsed;
     curState.aiChatVisible = win->uiState.aiChatVisible;
     curState.aiChatDx = win->aiChatDx;
@@ -6452,16 +6453,22 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
         }
     };
 
-    // the icon rail owns the left edge, outside the sidebar and the canvas
+    // the icon rail owns the left edge, outside the sidebar and the canvas; in
+    // the phone layout it is a bar across the bottom instead, under everything
     int railDx = GetRailDx(win);
+    int phoneBarDy = GetPhoneBarDy(win);
     if (railDx > 0) {
         Rect rRail(rc.x, rc.y, railDx, rc.dy);
         dh.MoveWindow(win->hwndRail, rRail);
         rc.x += railDx;
         rc.dx -= railDx;
+    } else if (phoneBarDy > 0) {
+        Rect rBar(rc.x, rc.y + rc.dy - phoneBarDy, rc.dx, phoneBarDy);
+        dh.MoveWindow(win->hwndRail, rBar);
+        rc.dy -= phoneBarDy;
     }
     if (win->hwndRail) {
-        HwndSetVisible(win->hwndRail, railDx > 0);
+        HwndSetVisible(win->hwndRail, railDx > 0 || phoneBarDy > 0);
     }
     int touchPanelX = rc.x;
     int touchPanelY = rc.y;
@@ -6733,7 +6740,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
         SetWindowPos(win->hwndTouchSidebarCollapse, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         RedrawWindow(win->hwndTouchSidebarCollapse, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_UPDATENOW);
     }
-    if (railDx > 0 && win->hwndRail) {
+    if ((railDx > 0 || phoneBarDy > 0) && win->hwndRail) {
         // Paint the rail only after its final size is known. On an empty Home
         // startup its first WM_PAINT can otherwise carry the tiny pre-layout
         // update region, leaving most icons absent until the first hover.
@@ -9989,6 +9996,11 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             break;
         }
 
+        case CmdTogglePhoneLayout:
+            TogglePhoneLayout();
+            SaveSettings();
+            break;
+
         case CmdTouchSidebarDensityCondensed:
         case CmdTouchSidebarDensityNormal:
         case CmdTouchSidebarDensityExpanded: {
@@ -11331,7 +11343,8 @@ bool UseSlimCaption(MainWindow* win) {
     if (IsShowingMenuBarRebar(win)) {
         return false; // the menu bar owns the caption's first row
     }
-    return !SettingsUseTabs();
+    // the phone layout has no tab strip: its open-documents button switches
+    return !SettingsUseTabs() || IsPhoneLayout(win);
 }
 
 // Window-wide Back / Forward (touch chrome). The history is of places - a

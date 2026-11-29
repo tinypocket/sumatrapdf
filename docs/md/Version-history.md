@@ -147,10 +147,12 @@ Available in [pre-release](https://www.sumatrapdfreader.org/prerelease) builds.
 - draw on PDFs with the mouse or a pen: **Draw on Document** (the pen button in the top bar) shows a drawing toolbar with a pen, line, arrow, rectangle and ellipse, a few colors and three thicknesses. Hold the pen still at the end of a freehand stroke and a rough line, rectangle, circle, ellipse or triangle snaps to the clean shape. Finger touch keeps scrolling the page while drawing, so only the mouse and pen draw. Each mark is a standard PDF annotation (ink, line, square, circle or polygon), saved with the other annotations; **Undo Last Drawing** (`Ctrl + Z` while drawing) removes marks one at a time, and `Esc` leaves draw mode. The toolbar's eraser (or the pen's eraser end) removes drawn marks it passes over, leaving highlights and other annotations alone; erasing can be undone too
 - while a document has unsaved changes (drawings, highlights, notes, form edits) the top bar shows **Unsaved changes** with **Save** and **Save as...** buttons. A PDF that cannot be saved in place (a browser download in the temp folder, or a read-only file) offers only **Save as...**
 - unsaved annotation changes survive a crash: shortly after each change a copy of the edited PDF is kept in the `recovery` folder of the app data directory. If SumatraPDF closes without saving, it offers to restore those changes at the next start and whenever the PDF is opened; saving or discarding the changes removes the copy
+- **Phone layout** (the `PhoneLayout` advanced setting, **Phone Layout** in the View menu and the top bar's overflow menu): the touch chrome's icon rail becomes a bar along the bottom of the window with Document, one **PDF tools** button (a menu of Bookmarks, Thumbnails, Search, Annotations and Attachments, showing the open panel's icon), Favorites, Library, Web and the open-documents switcher. The tab strip is hidden, and on a narrow window the top bar keeps the page box and zoom and moves its view toggles into its overflow menu
 
 **New commands:**
 
 - `CmdAIChatWithClaudeCode` : "AI Chat"
+- `CmdTogglePhoneLayout` : "Phone Layout"
 - `CmdChangeBackgroundColor` : "Change Background Color"
 - `CmdChangeTheme` : "Change Theme..." — dialog to pick a UI theme and document-color follow mode
 - `CmdChangeScrollbar` : "Change Scrollbar"

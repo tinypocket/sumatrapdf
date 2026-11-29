@@ -81,6 +81,7 @@ CmdToggleTabs,,Show Tabs,"Show document tabs in the title bar; available in the 
 CmdTouchSidebarDensityCondensed,,Sidebar Rows: Condensed,"Use 34px rows in touch sidebars, ver 3.8+"
 CmdTouchSidebarDensityNormal,,Sidebar Rows: Normal,"Use 40px rows in touch sidebars, ver 3.8+"
 CmdTouchSidebarDensityExpanded,,Sidebar Rows: Expanded,"Use 52px rows in touch sidebars, ver 3.8+"
+CmdTogglePhoneLayout,,Phone Layout,"Toggle the phone layout: the icon rail becomes a bottom bar, the document panels fold into one PDF tools button and the tab strip is hidden; also in the View menu and the top bar's overflow menu, ver 3.8+"
 CmdBookView,Ctrl + 8,Book View,
 CmdFacingView,Ctrl + 7,Facing View,
 CmdInvertColors,Shift + I,Invert Colors,was `i` before 3.6

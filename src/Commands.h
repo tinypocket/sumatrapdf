@@ -280,7 +280,8 @@ enum {
     CmdTouchSidebarDensityExpanded = 469,
     CmdToggleDrawMode = 470,
     CmdDrawUndo = 471,
-    CmdNone = 472,
+    CmdTogglePhoneLayout = 472,
+    CmdNone = 473,
 
     /* range for file history */
     CmdFileHistoryFirst,

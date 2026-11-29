@@ -674,6 +674,11 @@ struct GlobalPrefs {
     // the left edge that switches what the sidebar shows. On by default
     // for the touch redesign
     bool showRail;
+    // if true, use the phone layout of the touch chrome: the icon rail
+    // becomes a bar along the bottom of the window, the document panels
+    // collapse into one PDF tools button, and the tab strip is hidden (the
+    // open-documents button switches documents)
+    bool phoneLayout;
     // if true, use the touch-friendly chrome: a custom-drawn toolbar of
     // grouped buttons with finger-sized targets, and a sidebar to match.
     // If false, the classic Windows toolbar is used
@@ -1624,7 +1629,7 @@ static const StructInfo gPointInfo = {
 
 static const FieldInfo gGlobalPrefsFields[] = {
     {(size_t)-1, SettingType::Comment,
-     (intptr_t)"For documentation, see https://www.sumatrapdfreader.org/settings/settings3-7-35.html"},
+     (intptr_t)"For documentation, see https://www.sumatrapdfreader.org/settings/settings3-7-45.html"},
     {(size_t)-1, SettingType::Comment, 0},
     {offsetof(GlobalPrefs, defaultDisplayMode), SettingType::String, (intptr_t)"automatic"},
     {offsetof(GlobalPrefs, defaultZoom), SettingType::String, (intptr_t)"fit page"},
@@ -1655,6 +1660,7 @@ static const FieldInfo gGlobalPrefsFields[] = {
     {offsetof(GlobalPrefs, searchUIFloating), SettingType::Bool, false},
     {offsetof(GlobalPrefs, showFavorites), SettingType::Bool, false},
     {offsetof(GlobalPrefs, showRail), SettingType::Bool, true},
+    {offsetof(GlobalPrefs, phoneLayout), SettingType::Bool, false},
     {offsetof(GlobalPrefs, touchChrome), SettingType::Bool, true},
     {offsetof(GlobalPrefs, touchSidebarDensity), SettingType::String, (intptr_t)"normal"},
     {offsetof(GlobalPrefs, touchSidebarCompactDx), SettingType::Int, 300},
@@ -1782,27 +1788,27 @@ static const FieldInfo gGlobalPrefsFields[] = {
 };
 static const StructInfo gGlobalPrefsInfo = {
     sizeof(GlobalPrefs),
-    154,
+    155,
     gGlobalPrefsFields,
     "\0\0DefaultDisplayMode\0DefaultZoom\0DisableJavaScript\0AllowExternalImages\0EnableTeXEnhancements\0EscToExit\0Ful"
     "lPathInTitle\0InverseSearchCmdLine\0LazyLoading\0MainWindowBackground\0NoHomeTab\0HomePageSortByFrequentlyRead\0Ho"
     "mePageViewMode\0ReloadModifiedDocuments\0RememberOpenedFiles\0RememberStatePerDocument\0RestoreSession\0RestoreSes"
     "sionDefaultMigrated\0ReuseInstance\0ShowMenubar\0ShowMenubarWithTabs\0ShowTips\0CustomColors\0ShowToolbar\0Toolbar"
-    "\0ToolbarPosition\0SearchUIFloating\0ShowFavorites\0ShowRail\0TouchChrome\0TouchSidebarDensity\0TouchSidebarCompac"
-    "tDx\0TouchSidebarOpen\0LibraryFolders\0LibraryPinnedFolders\0LibraryHiddenFolders\0LibraryHalfCards\0LibraryCardZo"
-    "om\0SortFavoritesByName\0ShowToc\0ShowLinks\0ShowDocumentFocusIndicator\0ShowAnnotationNotification\0ShowTocPageNu"
-    "mbers\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0PaddingAfterLastPage\0CitationHo"
-    "verDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0Theme\0La"
-    "stLightTheme\0LastDarkTheme\0DocumentColorsFollowTheme\0TocDy\0ToolbarShowReadAloud\0ToolbarSize\0TreeFontName\0Tr"
-    "eeFontSize\0UIFontSize\0DisableAntiAlias\0EngineeringDrawingEnhance\0DisableAutoLinks\0UseSysColors\0UseTabs\0Sele"
-    "ctionToolbar\0TabsMru\0CtrlTabPre36Behavior\0ZoomLevels\0ZoomIncrement\0\0FixedPageUI\0\0EBookUI\0\0ComicBookUI\0"
-    "\0ImageUI\0\0ChmUI\0\0MarkdownUI\0\0ClaudeCode\0\0GrokBuild\0\0CodexBuild\0\0AIChatSidebarDx\0\0TranslateToLang\0T"
-    "ranslateFromLang\0TranslateEngine\0\0Annotations\0\0ExternalViewers\0\0ForwardSearch\0\0PrinterDefaults\0\0Fullscr"
-    "een\0\0SelectionHandlers\0\0Shortcuts\0\0Themes\0\0TabGroups\0\0CustomScreenDPI\0\0\0DefaultPasswords\0UiLanguage"
-    "\0VersionToSkip\0WindowState\0WindowPos\0SearchUIWindowPos\0FileStates\0SessionData\0ReopenOnce\0TimeOfLastUpdateC"
-    "heck\0OpenCountWeek\0PropWinPos\0UpdateFeedURL\0BrowserHomePage\0BrowserBookmarks\0BrowserFavoriteTitles\0BrowserD"
-    "ownloads\0AnimateUI\0ElaborateAnimations\0FavoritesInToolbar\0FavoritesManualOrder\0SmartMargins\0SmartHeaderFoote"
-    "r\0TwoRowTabs\0LargerTabs\0NightLight\0NightLightStrength\0CheckForUpdates\0\0",
+    "\0ToolbarPosition\0SearchUIFloating\0ShowFavorites\0ShowRail\0PhoneLayout\0TouchChrome\0TouchSidebarDensity\0Touch"
+    "SidebarCompactDx\0TouchSidebarOpen\0LibraryFolders\0LibraryPinnedFolders\0LibraryHiddenFolders\0LibraryHalfCards\0"
+    "LibraryCardZoom\0SortFavoritesByName\0ShowToc\0ShowLinks\0ShowDocumentFocusIndicator\0ShowAnnotationNotification\0"
+    "ShowTocPageNumbers\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0PaddingAfterLastPag"
+    "e\0CitationHoverDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWid"
+    "th\0Theme\0LastLightTheme\0LastDarkTheme\0DocumentColorsFollowTheme\0TocDy\0ToolbarShowReadAloud\0ToolbarSize\0Tre"
+    "eFontName\0TreeFontSize\0UIFontSize\0DisableAntiAlias\0EngineeringDrawingEnhance\0DisableAutoLinks\0UseSysColors\0"
+    "UseTabs\0SelectionToolbar\0TabsMru\0CtrlTabPre36Behavior\0ZoomLevels\0ZoomIncrement\0\0FixedPageUI\0\0EBookUI\0\0C"
+    "omicBookUI\0\0ImageUI\0\0ChmUI\0\0MarkdownUI\0\0ClaudeCode\0\0GrokBuild\0\0CodexBuild\0\0AIChatSidebarDx\0\0Transl"
+    "ateToLang\0TranslateFromLang\0TranslateEngine\0\0Annotations\0\0ExternalViewers\0\0ForwardSearch\0\0PrinterDefault"
+    "s\0\0Fullscreen\0\0SelectionHandlers\0\0Shortcuts\0\0Themes\0\0TabGroups\0\0CustomScreenDPI\0\0\0DefaultPasswords"
+    "\0UiLanguage\0VersionToSkip\0WindowState\0WindowPos\0SearchUIWindowPos\0FileStates\0SessionData\0ReopenOnce\0TimeO"
+    "fLastUpdateCheck\0OpenCountWeek\0PropWinPos\0UpdateFeedURL\0BrowserHomePage\0BrowserBookmarks\0BrowserFavoriteTitl"
+    "es\0BrowserDownloads\0AnimateUI\0ElaborateAnimations\0FavoritesInToolbar\0FavoritesManualOrder\0SmartMargins\0Smar"
+    "tHeaderFooter\0TwoRowTabs\0LargerTabs\0NightLight\0NightLightStrength\0CheckForUpdates\0\0",
     "\0\0default layout of pages. valid values: automatic, single page, facing, book view, continuous, continuous "
     "facing, continuous book view\0default zoom. valid values: fit page, fit width, fit height, fit content or percent "
     "like 100%\0if true, JavaScript in PDF documents is disabled (e.g. form-field calculations won't run)\0if true, a "
@@ -1829,15 +1835,17 @@ static const StructInfo gGlobalPrefsInfo = {
     "toolbar is placed: top or bottom (applies to both show and overlay modes)\0if true, the find UI is a floating, "
     "movable window with a results list instead of the compact toolbar overlay\0if true, show the Favorites "
     "sidebar\0if true, show the icon rail: the strip of large icon buttons along the left edge that switches what the "
-    "sidebar shows. On by default for the touch redesign\0if true, use the touch-friendly chrome: a custom-drawn "
-    "toolbar of grouped buttons with finger-sized targets, and a sidebar to match. If false, the classic Windows "
-    "toolbar is used\0vertical spacing for touch sidebar rows: \"condensed\", \"normal\", or \"expanded\"\0below this "
-    "width (in pixels at 100% scaling) the touch sidebar's bookmarks use a smaller font and shorter rows, so more of "
-    "each title fits; 0 turns it off\0touch chrome: whether the side pane (Bookmarks, Search, ...) is open while "
-    "reading. Set when the user opens or closes the pane and applies to every document, rather than per file or only "
-    "when a document has bookmarks\0folders imported into the Library view\0folders pinned in the Library "
-    "view\0folders hidden in the Library view\0if true, the Library's file cards are half height and show the top of "
-    "each page cropped to fill, so twice as many fit on screen. If false (the default), a card shows the whole "
+    "sidebar shows. On by default for the touch redesign\0if true, use the phone layout of the touch chrome: the icon "
+    "rail becomes a bar along the bottom of the window, the document panels collapse into one PDF tools button, and "
+    "the tab strip is hidden (the open-documents button switches documents)\0if true, use the touch-friendly chrome: a "
+    "custom-drawn toolbar of grouped buttons with finger-sized targets, and a sidebar to match. If false, the classic "
+    "Windows toolbar is used\0vertical spacing for touch sidebar rows: \"condensed\", \"normal\", or "
+    "\"expanded\"\0below this width (in pixels at 100% scaling) the touch sidebar's bookmarks use a smaller font and "
+    "shorter rows, so more of each title fits; 0 turns it off\0touch chrome: whether the side pane (Bookmarks, Search, "
+    "...) is open while reading. Set when the user opens or closes the pane and applies to every document, rather than "
+    "per file or only when a document has bookmarks\0folders imported into the Library view\0folders pinned in the "
+    "Library view\0folders hidden in the Library view\0if true, the Library's file cards are half height and show the "
+    "top of each page cropped to fill, so twice as many fit on screen. If false (the default), a card shows the whole "
     "page\0size of the file cards and folder tiles in the Library, as a percentage. Changed by pinching the Library "
     "with two fingers, or from its view menu. Clamped to 60 - 200\0if true, favorites within each file are sorted "
     "alphabetically by name (or page label); if false (the default), they are sorted by page number\0if true, show the "

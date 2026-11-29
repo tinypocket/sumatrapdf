@@ -286,6 +286,7 @@ static SeqStrings gCommandNames =
     "CmdTouchSidebarDensityExpanded\0"
     "CmdToggleDrawMode\0"
     "CmdDrawUndo\0"
+    "CmdTogglePhoneLayout\0"
     "CmdNone\0"
     "\0";
 
@@ -561,6 +562,7 @@ static i32 gCommandIds[] = {
     CmdTouchSidebarDensityExpanded,
     CmdToggleDrawMode,
     CmdDrawUndo,
+    CmdTogglePhoneLayout,
     CmdNone,
 };
 
@@ -836,6 +838,7 @@ SeqStrings gCommandDescriptions =
     "Sidebar Rows: Expanded\0"
     "Draw on Document\0"
     "Undo Last Drawing\0"
+    "Phone Layout\0"
     "Do nothing\0"
     "\0";
 // clang-format on

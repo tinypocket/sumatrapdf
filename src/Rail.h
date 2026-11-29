@@ -14,6 +14,10 @@ void UpdateRailForWindow(MainWindow*);
 void UpdateRailAfterThemeChange(MainWindow*);
 int GetRailDx(MainWindow*);
 bool IsRailVisible(MainWindow*);
+// phone layout: the rail becomes a bar along the bottom of the window
+bool IsPhoneLayout(MainWindow*);
+int GetPhoneBarDy(MainWindow*);
+void TogglePhoneLayout();
 void SetTouchPanelMode(MainWindow*, TouchPanelMode);
 void SetTouchView(MainWindow*, TouchView);
 void SetTouchSidebarCollapsed(MainWindow*, bool collapsed);

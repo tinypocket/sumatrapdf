@@ -947,6 +947,14 @@ const globalPrefs: Field[] = [
       "switches what the sidebar shows. On by default for the touch redesign",
   ).ver("3.8"),
   field(
+    "PhoneLayout",
+    Bool,
+    false,
+    "if true, use the phone layout of the touch chrome: the icon rail becomes a bar along the " +
+      "bottom of the window, the document panels collapse into one PDF tools button, and the " +
+      "tab strip is hidden (the open-documents button switches documents)",
+  ).ver("3.8"),
+  field(
     "TouchChrome",
     Bool,
     true,

@@ -17,6 +17,12 @@
 #define kRailPadY 10      // padding above the first / below the last button
 #define kRailMarkerDx 3   // accent marker on the left edge of the active button
 #define kRailMarkerDy 24
+// phone layout: the rail runs along the bottom, kRailDx tall; each button gets
+// an equal share of the width, at most this much
+#define kPhoneBarSlotMaxDx 120
+// below this width the phone layout's top bar sheds its view toggles (smart
+// width, rotate, draw, dark pages / theme) into its overflow menu
+#define kPhoneTopBarRoomyDx 600
 
 // --- panel next to the rail (bookmarks, thumbnails, search, annotations) ----
 

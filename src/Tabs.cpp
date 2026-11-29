@@ -20,6 +20,7 @@
 #include "GlobalPrefs.h"
 #include "TouchMetrics.h"
 #include "TopBar.h"
+#include "Rail.h"
 #include "SumatraPDF.h"
 #include "SumatraProperties.h"
 #include "MainWindow.h"
@@ -136,6 +137,10 @@ void UpdateTabWidth(MainWindow* win) {
     }
     bool showSingleTab = SettingsUseTabs() || win->tabsInTitlebar;
     bool showTabs = (nDocTabs > 1) || (showSingleTab && (nDocTabs > 0));
+    // the phone layout switches documents from its bottom bar, not a tab strip
+    if (IsPhoneLayout(win)) {
+        showTabs = false;
+    }
     // TabWidth is stored in logical (96-DPI) units, same as other layout
     // settings; convert to physical pixels so HiDPI monitors honor the value
     // (issue #3850). Height already uses DpiScale via GetTabbarHeight.

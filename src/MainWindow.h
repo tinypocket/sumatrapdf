@@ -546,6 +546,7 @@ struct MainWindow {
             bool favoritesAsTab = false;
             bool showMenuBarRebar = false;
             bool railVisible = false;
+            bool phoneLayout = false;
             bool touchSidebarCollapsed = false;
             bool aiChatVisible = false;
             int aiChatDx = 0;

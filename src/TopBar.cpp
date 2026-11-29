@@ -203,6 +203,44 @@ static TopBarSlot gTopBarSlots[] = {
 
 constexpr int kTopBarSlotCount = (int)dimof(gTopBarSlots);
 
+// the groups a compact phone-layout bar folds into its overflow menu
+constexpr int kTopBarViewGroup = 4;
+constexpr int kTopBarThemeGroup = 5;
+
+static bool PhoneTopBarIsCompact(MainWindow* win, HWND hwnd) {
+    if (!win || !hwnd || !IsPhoneLayout(win)) {
+        return false;
+    }
+    return HwndClientRect(hwnd).dx < DpiScale(hwnd, kPhoneTopBarRoomyDx);
+}
+
+// three taps: the roomier margin, the tight one, then back to the zoom the
+// reader had before. Freezing Smart Width's own scale on the way out made the
+// third tap look like it did nothing.
+static void CycleSmartWidth(MainWindow* win) {
+    float zoom = win->ctrl->GetZoomVirtual();
+    DisplayModel* dm = win->AsFixed();
+    if (zoom == kZoomSmartWidthMargin) {
+        win->ctrl->SetZoomVirtual(kZoomSmartWidth, nullptr);
+    } else if (zoom == kZoomSmartWidth) {
+        float back = dm ? dm->zoomBeforeSmartWidth : 0.0f;
+        if (!IsValidZoom(back) || IsSmartWidthZoom(back)) {
+            // opened in Smart Width: nothing to go back to, so keep the size
+            // on screen and just stop fitting
+            back = win->ctrl->GetZoomVirtual(true);
+        }
+        if (dm) {
+            dm->zoomBeforeSmartWidth = 0.0f;
+        }
+        win->ctrl->SetZoomVirtual(back, nullptr);
+    } else {
+        if (dm) {
+            dm->zoomBeforeSmartWidth = zoom;
+        }
+        win->ctrl->SetZoomVirtual(kZoomSmartWidthMargin, nullptr);
+    }
+}
+
 // how far along a slot's normal -> pressed color path a plain hover sits
 constexpr float kTopBarHoverEmphasis = 0.55f;
 constexpr float kTopBarPressEmphasis = 1.0f - kTopBarHoverEmphasis;
@@ -972,6 +1010,11 @@ bool TopBarWnd::Layout(HDC hdc, Rect* rects) {
         if (railMode && gTopBarSlots[i].scaledOnly) {
             skip = true;
         }
+        // a narrow phone layout keeps the page box and moves the view toggles
+        // into the overflow menu (see ShowOverflowMenu)
+        if (PhoneTopBarIsCompact(win, hwnd) && (g == kTopBarViewGroup || g == kTopBarThemeGroup)) {
+            skip = true;
+        }
         if (!skip && nVisible > 0) {
             runs[nRuns++] = {i, j, groupDx, gTopBarSlots[i].alignRight};
         }
@@ -1349,7 +1392,17 @@ void TouchPreviewWnd::Show(HWND anchorHwnd, Rect anchorRect) {
     // Anchored low (the switcher at the bottom of the rail): run the strip
     // along the bottom of the screen rather than flipping it above the button.
     bool anchoredLow = anchor.y > work.y + (work.dy * 2 / 3);
-    if (anchoredLow) {
+    // the phone layout's bottom bar: the strip goes right above the bar, over
+    // the page, rather than down at the screen's edge on top of the bar itself
+    bool aboveBar = owner && owner->win && IsPhoneLayout(owner->win) && anchorHwnd == owner->win->hwndRail;
+    if (aboveBar) {
+        anchoredLow = false;
+        Point barTop = HwndMapWindowPoint(anchorHwnd, nullptr, {0, 0});
+        y = barTop.y - dy - DpiScale(hwnd, 4);
+        if (!haveTabAligned) {
+            x = barTop.x + DpiScale(hwnd, 6);
+        }
+    } else if (anchoredLow) {
         y = work.y + work.dy - dy - DpiScale(hwnd, 6);
         if (haveTabAligned) {
             x = tabAlignedX;
@@ -1366,7 +1419,7 @@ void TouchPreviewWnd::Show(HWND anchorHwnd, Rect anchorRect) {
     // With tabs, each card sits under its own tab, whichever button opened the
     // strip, even if that puts it over the side pane. Without tabs there is
     // nothing to line up with, so it keeps clear of the rail and the pane.
-    if (!haveTabAligned && owner && owner->win && owner->win->hwndCanvas) {
+    if (!haveTabAligned && !aboveBar && owner && owner->win && owner->win->hwndCanvas) {
         int docLeft = HwndMapWindowPoint(owner->win->hwndCanvas, nullptr, {0, 0}).x;
         x = std::max(x, docLeft);
     }
@@ -2564,8 +2617,32 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     constexpr int kOverflowTrimDialog = 3;
     constexpr int kOverflowNightLight = 4;
     constexpr int kOverflowRescanMargins = 5;
+    constexpr int kOverflowPhoneLayout = 6;
+    constexpr int kOverflowSmartWidth = 7;
 
     HMENU popup = CreatePopupMenu();
+    // a compact phone-layout bar has no room for its view toggles; they come
+    // first here instead, as on the phone app's overflow menu
+    if (PhoneTopBarIsCompact(win, hwnd) && win->IsDocLoaded()) {
+        float zoom = win->ctrl->GetZoomVirtual();
+        const WCHAR* smart = L"Smart width";
+        if (zoom == kZoomSmartWidthMargin) {
+            smart = L"Smart width tight";
+        } else if (zoom == kZoomSmartWidth) {
+            smart = L"Smart width off";
+        }
+        AppendMenuW(popup, MF_STRING, kOverflowSmartWidth, smart);
+        AppendMenuW(popup, MF_STRING, CmdRotateRight, L"Rotate right");
+        DisplayModel* fixed = win->AsFixed();
+        if (fixed && EngineSupportsAnnotations(fixed->GetEngine())) {
+            AppendMenuW(popup, MF_STRING, CmdToggleDrawMode, L"Draw on document");
+        }
+        uint inv = MF_STRING | (GetInvertPageColors() ? MF_CHECKED : MF_UNCHECKED);
+        AppendMenuW(popup, inv, CmdInvertColors, L"Dark pages");
+        bool dark = !IsLightColor(ThemeWindowBackgroundColor());
+        AppendMenuW(popup, MF_STRING | (dark ? MF_CHECKED : MF_UNCHECKED), CmdToggleLightDarkTheme, L"Dark theme");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+    }
     bool on = gGlobalPrefs->smartMargins;
     bool hasDoc = win->AsFixed() != nullptr;
     uint enabled = hasDoc ? MF_ENABLED : (MF_DISABLED | MF_GRAYED);
@@ -2587,6 +2664,9 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
     uint nlFlags = MF_STRING | (gGlobalPrefs->nightLight ? MF_CHECKED : MF_UNCHECKED);
     AppendMenuW(popup, nlFlags, kOverflowNightLight, L"Night light…");
+    AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+    uint phoneFlags = MF_STRING | (gGlobalPrefs->phoneLayout ? MF_CHECKED : MF_UNCHECKED);
+    AppendMenuW(popup, phoneFlags, kOverflowPhoneLayout, L"Phone layout");
     MarkMenuOwnerDraw(popup);
 
     Point pt = HwndClientToScreen(hwnd, Point{anchor.x, anchor.y + anchor.dy});
@@ -2614,6 +2694,20 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     }
     if (cmd == kOverflowNightLight) {
         ShowNightLight(anchor);
+        return;
+    }
+    if (cmd == kOverflowPhoneLayout) {
+        HwndSendCommand(win->hwndFrame, CmdTogglePhoneLayout);
+        return;
+    }
+    if (cmd == kOverflowSmartWidth) {
+        CycleSmartWidth(win);
+        HwndInvalidate(hwnd, false);
+        return;
+    }
+    if (cmd == CmdRotateRight || cmd == CmdToggleDrawMode || cmd == CmdInvertColors || cmd == CmdToggleLightDarkTheme) {
+        HwndSendCommand(win->hwndFrame, cmd);
+        HwndInvalidate(hwnd, false);
         return;
     }
     if (cmd == kOverflowSmartMargins) {
@@ -3003,30 +3097,7 @@ LRESULT TopBarWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             } else if (slot.cmdId == kTopBarOverflow) {
                 ShowOverflowMenu(slotRects[idx]);
             } else if (slot.cmdId == kTopBarSmartWidth) {
-                // three taps: the roomier margin, the tight one, then back to the
-                // zoom the reader had before. Freezing Smart Width's own scale on
-                // the way out made the third tap look like it did nothing.
-                float zoom = win->ctrl->GetZoomVirtual();
-                DisplayModel* dm = win->AsFixed();
-                if (zoom == kZoomSmartWidthMargin) {
-                    win->ctrl->SetZoomVirtual(kZoomSmartWidth, nullptr);
-                } else if (zoom == kZoomSmartWidth) {
-                    float back = dm ? dm->zoomBeforeSmartWidth : 0.0f;
-                    if (!IsValidZoom(back) || IsSmartWidthZoom(back)) {
-                        // opened in Smart Width: nothing to go back to, so keep
-                        // the size on screen and just stop fitting
-                        back = win->ctrl->GetZoomVirtual(true);
-                    }
-                    if (dm) {
-                        dm->zoomBeforeSmartWidth = 0.0f;
-                    }
-                    win->ctrl->SetZoomVirtual(back, nullptr);
-                } else {
-                    if (dm) {
-                        dm->zoomBeforeSmartWidth = zoom;
-                    }
-                    win->ctrl->SetZoomVirtual(kZoomSmartWidthMargin, nullptr);
-                }
+                CycleSmartWidth(win);
                 HwndSetFocus(hwnd);
                 HwndInvalidate(hwnd, false);
             } else if (slot.cmdId > 0) {

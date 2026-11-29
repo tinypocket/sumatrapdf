@@ -147,6 +147,12 @@ ShowFavorites = false
 ; redesign (introduced in version 3.8)
 ShowRail = true
 
+; if true, use the phone layout of the touch chrome: the icon rail becomes a bar
+; along the bottom of the window, the document panels collapse into one PDF
+; tools button, and the tab strip is hidden (the open-documents button switches
+; documents) (introduced in version 3.8)
+PhoneLayout = false
+
 ; if true, use the touch-friendly chrome: a custom-drawn toolbar of grouped
 ; buttons with finger-sized targets, and a sidebar to match. If false, the
 ; classic Windows toolbar is used (introduced in version 3.8)

@@ -33,6 +33,7 @@
 #include "TopBar.h"
 #include "Theme.h"
 #include "Translations.h"
+#include "Menu.h"
 
 static Kind kindRail = "rail";
 static Kind kindSidebarToggle = "sidebarToggle";
@@ -86,6 +87,33 @@ static bool IsRailItemVisible(const RailItem& item) {
     return !item.nonTabOnly || !SettingsUseTabs();
 }
 
+// Phone layout: the rail is a bar along the bottom and the panels about the
+// open document (bookmarks .. attachments) fold into one "PDF tools" button,
+// the first of them, which pops a menu of all of them.
+constexpr int kRailToolsIdx = 1;
+
+static bool IsRailPanelItem(int idx) {
+    const RailItem& item = gRailItems[idx];
+    return !item.atBottom && !item.readingMode && item.view == TouchView::Doc && item.cmdId == 0;
+}
+
+static const WCHAR* RailPanelLabel(TouchPanelMode mode) {
+    switch (mode) {
+        case TouchPanelMode::Bookmarks:
+            return L"Bookmarks";
+        case TouchPanelMode::Thumbnails:
+            return L"Thumbnails";
+        case TouchPanelMode::Search:
+            return L"Search";
+        case TouchPanelMode::Annotations:
+            return L"Annotations";
+        case TouchPanelMode::Attachments:
+            return L"Attachments";
+        default:
+            return L"";
+    }
+}
+
 struct SidebarToggleWnd : Wnd {
     SidebarToggleWnd();
     void OnPaint(HDC hdc, PAINTSTRUCT* ps) override;
@@ -109,6 +137,13 @@ struct RailWnd : Wnd {
     // index of the item at pt, or -1
     int ItemFromPoint(Point pt);
     Rect ItemRect(int idx);
+    // phone layout: a horizontal bar along the bottom of the window
+    bool IsHorizontal();
+    bool ItemShown(int idx);
+    bool ItemActive(int idx);
+    TbIcon ItemIcon(int idx);
+    Rect PhoneItemRect(int idx);
+    void ShowToolsMenu(int idx);
 
     void SetHot(int idx);
     void SetPressed(int idx);
@@ -469,7 +504,100 @@ void SetTouchDocumentTab(MainWindow* win, int tabIndex) {
     ScheduleUiUpdate(win, kUiForceRelayout | kUiSidebarDirty | kUiToolbarDirty | kUiTabsDirty);
 }
 
+bool RailWnd::IsHorizontal() {
+    return IsPhoneLayout(win);
+}
+
+bool RailWnd::ItemShown(int idx) {
+    if (!IsRailItemVisible(gRailItems[idx])) {
+        return false;
+    }
+    return !IsHorizontal() || !IsRailPanelItem(idx) || idx == kRailToolsIdx;
+}
+
+// the PDF tools button stands for every panel it folds in
+bool RailWnd::ItemActive(int idx) {
+    if (IsHorizontal() && idx == kRailToolsIdx) {
+        for (int i = 0; i < kRailItemsCount; i++) {
+            if (IsRailPanelItem(i) && IsRailItemActive(win, gRailItems[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return IsRailItemActive(win, gRailItems[idx]);
+}
+
+// and shows the icon of the panel that is open, like the phone app
+TbIcon RailWnd::ItemIcon(int idx) {
+    if (IsHorizontal() && idx == kRailToolsIdx) {
+        for (int i = 0; i < kRailItemsCount; i++) {
+            if (IsRailPanelItem(i) && IsRailItemActive(win, gRailItems[i])) {
+                return gRailItems[i].icon;
+            }
+        }
+    }
+    return gRailItems[idx].icon;
+}
+
+// the bar's buttons are spread evenly, each centered in an equal share of the
+// width, up to a cap so a wide window doesn't scatter them edge to edge
+Rect RailWnd::PhoneItemRect(int idx) {
+    Rect rc = HwndClientRect(hwnd);
+    int btnDy = DpiScale(hwnd, kRailBtnDy);
+    int n = 0;
+    int k = -1;
+    for (int i = 0; i < kRailItemsCount; i++) {
+        if (ItemShown(i)) {
+            if (i == idx) {
+                k = n;
+            }
+            n++;
+        }
+    }
+    if (k < 0 || n == 0) {
+        return {};
+    }
+    int slotDx = std::min(rc.dx / n, DpiScale(hwnd, kPhoneBarSlotMaxDx));
+    int btnDx = std::min(btnDy, slotDx);
+    int x0 = (rc.dx - slotDx * n) / 2;
+    int x = x0 + k * slotDx + (slotDx - btnDx) / 2;
+    int y = (rc.dy - btnDy) / 2;
+    return Rect{x, y, btnDx, btnDy};
+}
+
+void RailWnd::ShowToolsMenu(int idx) {
+    HMENU popup = CreatePopupMenu();
+    for (int i = 0; i < kRailItemsCount; i++) {
+        if (!IsRailPanelItem(i) || !IsRailItemVisible(gRailItems[i])) {
+            continue;
+        }
+        bool active = IsRailItemActive(win, gRailItems[i]);
+        AppendMenuW(popup, MF_STRING | (active ? MF_CHECKED : MF_UNCHECKED), i + 1, RailPanelLabel(gRailItems[i].mode));
+    }
+    MarkMenuOwnerDraw(popup);
+    // opens upwards from the button, the bar being at the bottom of the window
+    Rect r = ItemRect(idx);
+    Point pt = HwndClientToScreen(hwnd, Point{r.x, r.y});
+    int cmd =
+        TrackPopupMenu(popup, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, win->hwndFrame, nullptr);
+    FreeMenuOwnerDrawInfoData(popup);
+    DestroyMenu(popup);
+    if (cmd <= 0 || cmd > kRailItemsCount) {
+        return;
+    }
+    const RailItem& item = gRailItems[cmd - 1];
+    if (IsRailItemActive(win, item)) {
+        SetTouchSidebarCollapsed(win, true);
+    } else {
+        SetTouchPanelMode(win, item.mode);
+    }
+}
+
 Rect RailWnd::ItemRect(int idx) {
+    if (IsHorizontal()) {
+        return PhoneItemRect(idx);
+    }
     Rect rc = HwndClientRect(hwnd);
     int btnDy = DpiScale(hwnd, kRailBtnDy);
     int gap = DpiScale(hwnd, kRailBtnGap);
@@ -632,21 +760,26 @@ static void DrawRailCountPill(HDC hdc, HWND hwnd, const Rect& btn, int count) {
     HdcDrawText(hdc, txt, pill, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX, font);
 }
 
-// where the accent marker sits for a given button
-static Rect RailMarkerRect(HWND hwnd, const Rect& btn) {
+// where the accent marker sits for a given button: on the rail's left edge,
+// or along the top edge of the phone layout's bottom bar
+static Rect RailMarkerRect(HWND hwnd, const Rect& btn, bool horizontal) {
     int markerDx = DpiScale(hwnd, kRailMarkerDx);
     int markerDy = DpiScale(hwnd, kRailMarkerDy);
+    if (horizontal) {
+        return Rect{btn.x + (btn.dx - markerDy) / 2, 0, markerDy, markerDx};
+    }
     return Rect{0, btn.y + (btn.dy - markerDy) / 2, markerDx, markerDy};
 }
 
 // the strip the marker can be anywhere within while it slides
 Rect RailWnd::MarkerBandRect() {
     Rect band;
+    bool horizontal = IsHorizontal();
     if (markerFromIdx >= 0) {
-        band = RailMarkerRect(hwnd, ItemRect(markerFromIdx));
+        band = RailMarkerRect(hwnd, ItemRect(markerFromIdx), horizontal);
     }
     if (markerToIdx >= 0) {
-        Rect to = RailMarkerRect(hwnd, ItemRect(markerToIdx));
+        Rect to = RailMarkerRect(hwnd, ItemRect(markerToIdx), horizontal);
         band = band.IsEmpty() ? to : band.Union(to);
     }
     return band;
@@ -688,28 +821,37 @@ void RailWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
     hdc = buffer.GetDC();
     HdcFillRect(hdc, rcClient, bgCol);
 
-    // right edge, so the rail reads as its own surface next to the panel
-    HdcFillRect(hdc, Rect{rcClient.dx - 1, 0, 1, rcClient.dy}, ThemeEdgeColor());
+    bool horizontal = IsHorizontal();
+    // right edge, so the rail reads as its own surface next to the panel (the
+    // top edge for the phone layout's bottom bar)
+    if (horizontal) {
+        HdcFillRect(hdc, Rect{0, 0, rcClient.dx, 1}, ThemeEdgeColor());
+    } else {
+        HdcFillRect(hdc, Rect{rcClient.dx - 1, 0, 1, rcClient.dy}, ThemeEdgeColor());
+    }
 
     if (!imlNormal) {
         RebuildImageLists();
     }
-    Rect readingRect = ItemRect(0);
-    Rect firstPanelRect = ItemRect(1);
-    int readingDividerY = (readingRect.y + readingRect.dy + firstPanelRect.y) / 2;
-    int dividerDx = DpiScale(hwnd, 32);
-    HdcFillRect(hdc, Rect{(rcClient.dx - dividerDx) / 2, readingDividerY, dividerDx, 1}, ThemeEdgeColor());
-    int firstBottom = -1;
-    for (int i = 0; i < kRailItemsCount; i++) {
-        if (IsRailItemVisible(gRailItems[i]) && gRailItems[i].atBottom) {
-            firstBottom = i;
-            break;
+    // the group dividers belong to the vertical rail
+    if (!horizontal) {
+        Rect readingRect = ItemRect(0);
+        Rect firstPanelRect = ItemRect(1);
+        int readingDividerY = (readingRect.y + readingRect.dy + firstPanelRect.y) / 2;
+        int dividerDx = DpiScale(hwnd, 32);
+        HdcFillRect(hdc, Rect{(rcClient.dx - dividerDx) / 2, readingDividerY, dividerDx, 1}, ThemeEdgeColor());
+        int firstBottom = -1;
+        for (int i = 0; i < kRailItemsCount; i++) {
+            if (IsRailItemVisible(gRailItems[i]) && gRailItems[i].atBottom) {
+                firstBottom = i;
+                break;
+            }
         }
-    }
-    if (firstBottom >= 0) {
-        Rect openRect = ItemRect(firstBottom);
-        int dividerY = openRect.y - DpiScale(hwnd, kRailBtnGap + 5);
-        HdcFillRect(hdc, Rect{(rcClient.dx - dividerDx) / 2, dividerY, dividerDx, 1}, ThemeEdgeColor());
+        if (firstBottom >= 0) {
+            Rect openRect = ItemRect(firstBottom);
+            int dividerY = openRect.y - DpiScale(hwnd, kRailBtnGap + 5);
+            HdcFillRect(hdc, Rect{(rcClient.dx - dividerDx) / 2, dividerY, dividerDx, 1}, ThemeEdgeColor());
+        }
     }
     int radius = DpiScale(hwnd, kRailBtnRadius);
     int pressInset = DpiScale(hwnd, kRailPressInset);
@@ -719,11 +861,11 @@ void RailWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
     int activeIdx = -1;
     for (int i = 0; i < kRailItemsCount; i++) {
         const RailItem& item = gRailItems[i];
-        if (!IsRailItemVisible(item)) {
+        if (!ItemShown(i)) {
             continue;
         }
         Rect r = ItemRect(i);
-        bool isActive = IsRailItemActive(win, item);
+        bool isActive = ItemActive(i);
         bool isEnabled = IsRailItemEnabled(win, item);
         if (isActive) {
             activeIdx = i;
@@ -759,7 +901,7 @@ void RailWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
         // list is chosen only for the color of the glyph itself.
         int ix = r.x + (r.dx - iconDy) / 2;
         int iy = r.y + (r.dy - iconDy) / 2;
-        ImageList_Draw(iml, (int)item.icon, hdc, ix, iy, ILD_NORMAL);
+        ImageList_Draw(iml, (int)ItemIcon(i), hdc, ix, iy, ILD_NORMAL);
         // the document switcher carries a count pill with the number of open PDFs
         if (item.cmdId == kRailDocumentPreview) {
             int nDocs = 0;
@@ -783,14 +925,19 @@ void RailWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
     Rect btnFrom = markerFromIdx >= 0 ? ItemRect(markerFromIdx) : Rect{};
     Rect btnTo = markerToIdx >= 0 ? ItemRect(markerToIdx) : Rect{};
     if (!btnFrom.IsEmpty() && !btnTo.IsEmpty()) {
-        Rect m = RailMarkerRect(hwnd, btnTo);
-        m.y = AnimLerpInt(RailMarkerRect(hwnd, btnFrom).y, m.y, mt);
+        Rect m = RailMarkerRect(hwnd, btnTo, horizontal);
+        Rect from = RailMarkerRect(hwnd, btnFrom, horizontal);
+        if (horizontal) {
+            m.x = AnimLerpInt(from.x, m.x, mt);
+        } else {
+            m.y = AnimLerpInt(from.y, m.y, mt);
+        }
         HdcFillRect(hdc, m, markerCol);
     } else if (!btnTo.IsEmpty()) {
         // nothing was active: fade in rather than slide from an arbitrary place
-        HdcFillRect(hdc, RailMarkerRect(hwnd, btnTo), AnimLerpColor(bgCol, markerCol, mt));
+        HdcFillRect(hdc, RailMarkerRect(hwnd, btnTo, horizontal), AnimLerpColor(bgCol, markerCol, mt));
     } else if (!btnFrom.IsEmpty() && mt < 1.0f) {
-        HdcFillRect(hdc, RailMarkerRect(hwnd, btnFrom), AnimLerpColor(markerCol, bgCol, mt));
+        HdcFillRect(hdc, RailMarkerRect(hwnd, btnFrom, horizontal), AnimLerpColor(markerCol, bgCol, mt));
     }
 
     buffer.Flush(hdcOut);
@@ -930,7 +1077,9 @@ LRESULT RailWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         if (idx >= 0) {
             const RailItem& item = gRailItems[idx];
             if (IsRailItemEnabled(win, item)) {
-                if (item.readingMode) {
+                if (IsHorizontal() && idx == kRailToolsIdx) {
+                    ShowToolsMenu(idx);
+                } else if (item.readingMode) {
                     if (win->touchView != TouchView::Doc) {
                         SetTouchView(win, TouchView::Doc);
                         SetTouchSidebarCollapsed(win, true);
@@ -1005,14 +1154,38 @@ bool IsRailVisible(MainWindow* win) {
     if (win->isFullScreen) {
         return false;
     }
-    return gGlobalPrefs->showRail;
+    // the phone layout is the rail turned into a bottom bar, so it shows the
+    // rail whichever direction is chosen
+    return gGlobalPrefs->showRail || gGlobalPrefs->phoneLayout;
+}
+
+bool IsPhoneLayout(MainWindow* win) {
+    return IsRailVisible(win) && gGlobalPrefs->phoneLayout;
 }
 
 int GetRailDx(MainWindow* win) {
-    if (!IsRailVisible(win)) {
+    if (!IsRailVisible(win) || IsPhoneLayout(win)) {
         return 0;
     }
     return DpiScale(win->hwndFrame, kRailDx);
+}
+
+int GetPhoneBarDy(MainWindow* win) {
+    if (!IsPhoneLayout(win)) {
+        return 0;
+    }
+    return DpiScale(win->hwndFrame, kRailDx);
+}
+
+void TogglePhoneLayout() {
+    gGlobalPrefs->phoneLayout = !gGlobalPrefs->phoneLayout;
+    for (MainWindow* w : gWindows) {
+        // the tab strip comes and goes with it (see UpdateTabWidth)
+        UpdateTabWidth(w);
+        w->uiState.layout = {};
+        UpdateRailForWindow(w);
+        ScheduleUiUpdate(w, kUiForceRelayout | kUiToolbarDirty | kUiTabsDirty);
+    }
 }
 
 void DestroyRail(MainWindow* win) {

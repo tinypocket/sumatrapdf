@@ -291,6 +291,10 @@ static MenuDef menuDefView[] = {
         CmdToggleTabs,
     },
     {
+        _TRN("Phone Layout"),
+        CmdTogglePhoneLayout,
+    },
+    {
         _TRN("Sidebar Row Height"),
         (UINT_PTR)menuDefTouchSidebarDensity,
     },
@@ -1812,6 +1816,7 @@ static void MenuUpdateStateForWindow(MainWindow* win) {
     }
     MenuSetChecked(win->menu, CmdToggleMenuBar, gGlobalPrefs->showMenubar);
     MenuSetChecked(win->menu, CmdToggleTabs, gGlobalPrefs->useTabs);
+    MenuSetChecked(win->menu, CmdTogglePhoneLayout, gGlobalPrefs->phoneLayout);
     MenuSetChecked(win->menu, CmdTouchSidebarDensityCondensed,
                    str::EqI(gGlobalPrefs->touchSidebarDensity, StrL("condensed")));
     MenuSetChecked(win->menu, CmdTouchSidebarDensityNormal,

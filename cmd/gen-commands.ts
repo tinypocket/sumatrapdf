@@ -280,6 +280,7 @@ export const commands = [
     "CmdTouchSidebarDensityExpanded", "Sidebar Rows: Expanded",
     "CmdToggleDrawMode", "Draw on Document",
     "CmdDrawUndo", "Undo Last Drawing",
+    "CmdTogglePhoneLayout", "Phone Layout",
     "CmdNone", "Do nothing",
 ];
 
