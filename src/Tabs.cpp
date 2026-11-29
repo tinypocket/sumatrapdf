@@ -137,8 +137,9 @@ void UpdateTabWidth(MainWindow* win) {
     }
     bool showSingleTab = SettingsUseTabs() || win->tabsInTitlebar;
     bool showTabs = (nDocTabs > 1) || (showSingleTab && (nDocTabs > 0));
-    // the phone layout switches documents from its bottom bar, not a tab strip
-    if (IsPhoneLayout(win)) {
+    // the phone layout keeps the tab strip only with tabs turned on; otherwise
+    // the document name in the top bar is the switcher
+    if (IsPhoneLayout(win) && !SettingsUseTabs()) {
         showTabs = false;
     }
     // TabWidth is stored in logical (96-DPI) units, same as other layout

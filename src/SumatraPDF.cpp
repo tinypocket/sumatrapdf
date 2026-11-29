@@ -11343,8 +11343,7 @@ bool UseSlimCaption(MainWindow* win) {
     if (IsShowingMenuBarRebar(win)) {
         return false; // the menu bar owns the caption's first row
     }
-    // the phone layout has no tab strip: its open-documents button switches
-    return !SettingsUseTabs() || IsPhoneLayout(win);
+    return !SettingsUseTabs();
 }
 
 // Window-wide Back / Forward (touch chrome). The history is of places - a

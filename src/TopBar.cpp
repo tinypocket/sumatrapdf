@@ -207,6 +207,18 @@ constexpr int kTopBarSlotCount = (int)dimof(gTopBarSlots);
 constexpr int kTopBarViewGroup = 4;
 constexpr int kTopBarThemeGroup = 5;
 
+// open documents, leaving out the home (about) tab, as the rail's count does
+static int OpenDocCount(MainWindow* win) {
+    int n = 0;
+    for (int t = 0; win && t < win->TabCount(); t++) {
+        WindowTab* tab = win->GetTab(t);
+        if (tab && !tab->IsAboutTab()) {
+            n++;
+        }
+    }
+    return n;
+}
+
 static bool PhoneTopBarIsCompact(MainWindow* win, HWND hwnd) {
     if (!win || !hwnd || !IsPhoneLayout(win)) {
         return false;
@@ -291,7 +303,10 @@ struct TopBarWnd : Wnd {
     int pressedIdx = -1;
     // last laid-out rects, so hit testing doesn't have to re-measure text
     Rect slotRects[kTopBarSlotCount]{};
+    // the document name: with tabs off it is a drop-down that opens the
+    // open-documents switcher, as on Android
     Rect nameRect{};
+    bool nameHot = false;
     Rect savedTrayRect{};
     Vec<Rect> savedPageRects;
     Vec<Rect> savedCloseRects;
@@ -1057,16 +1072,22 @@ bool TopBarWnd::Layout(HDC hdc, Rect* rects) {
 
     // 4a leads with the current document name. It uses only the width the
     // title needs, capped at 280px, and yields before the right-side controls.
-    // Skipped when the tab strip is showing: the active tab already carries
-    // this exact title immediately above the bar, and repeating it here read
-    // as a second, redundant line rather than useful information.
+    // It is a drop-down (the open-documents count and a chevron) that opens the
+    // switcher, standing in for the tab strip. Skipped when the tab strip is
+    // showing: the tabs already switch, and the active one carries this title.
     if (railMode && hasDoc && !SettingsUseTabs()) {
         Str title = win->CurrentTab()->GetTabTitle();
         HFONT titleFont = TopBarFontWeighted(hdc, kFontSizeBody, kFontWeightStrong);
         Size titleSz = HdcGetTextExtentPoint32Font(hdc, title, titleFont);
-        int nameDx = std::min(titleSz.dx, DpiScale(hwnd, kTopBarNameDx));
+        int extraDx = DpiScale(hwnd, 10 + 4 + 12 + 10); // padding, chevron, padding
+        if (OpenDocCount(win) > 1) {
+            HFONT countFont = TopBarFontWeighted(hdc, kFontSizeMeta, kFontWeightMedium);
+            TempStr count = fmt(" %d", OpenDocCount(win));
+            extraDx += HdcGetTextExtentPoint32Font(hdc, count, countFont).dx;
+        }
+        int nameDx = std::min(titleSz.dx, DpiScale(hwnd, kTopBarNameDx)) + extraDx;
         int nameGap = groupGap;
-        if (nameDx > 0 && xLeft + nameDx + nameGap < xRight) {
+        if (titleSz.dx > 0 && xLeft + nameDx + nameGap < xRight) {
             nameRect = {xLeft, 0, nameDx, rc.dy};
             xLeft += nameDx + nameGap;
         }
@@ -2281,10 +2302,36 @@ void TopBarWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
     COLORREF mutedCol = ThemeWindowDarkerTextColor();
 
     if (!nameRect.IsEmpty()) {
+        int washDy = std::min(nameRect.dy - DpiScale(hwnd, 8), DpiScale(hwnd, 36));
+        Rect wash{nameRect.x, nameRect.y + (nameRect.dy - washDy) / 2, nameRect.dx, washDy};
+        COLORREF nameBg = bgCol;
+        if (nameHot || (previewPinned && previewWnd && HwndIsVisible(previewWnd->hwnd))) {
+            nameBg = TopBarGroupColor();
+            FillTrack(hdc, wash, DpiScale(hwnd, 10), nameBg);
+        }
+        int padX = DpiScale(hwnd, 10);
+        int chevDy = DpiScale(hwnd, 12);
+        int chevX = nameRect.x + nameRect.dx - padX - chevDy;
+        int textRight = chevX - DpiScale(hwnd, 4);
+        if (OpenDocCount(win) > 1) {
+            HFONT countFont = TopBarFontWeighted(hdc, kFontSizeMeta, kFontWeightMedium);
+            TempStr count = fmt(" %d", OpenDocCount(win));
+            int countDx = HdcGetTextExtentPoint32Font(hdc, count, countFont).dx;
+            textRight -= countDx;
+            SetTextColor(hdc, mutedCol);
+            HdcDrawText(hdc, count, Rect{textRight, nameRect.y, countDx, nameRect.dy},
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, countFont);
+        }
         SetTextColor(hdc, textCol);
         Str title = win->CurrentTab()->GetTabTitle();
-        HdcDrawText(hdc, title, nameRect, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
+        Rect titleRect{nameRect.x + padX, nameRect.y, textRight - nameRect.x - padX, nameRect.dy};
+        HdcDrawText(hdc, title, titleRect, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
                     TopBarFontWeighted(hdc, kFontSizeBody, kFontWeightStrong));
+        HIMAGELIST chev = GetTintedToolbarImageList(chevDy, mutedCol, nameBg);
+        if (chev) {
+            ImageList_Draw(chev, (int)TbIcon::ChevronDown, hdc, chevX, nameRect.y + (nameRect.dy - chevDy) / 2,
+                           ILD_NORMAL);
+        }
     }
 
     int currentPage = win && win->ctrl ? win->ctrl->CurrentPageNo() : 0;
@@ -2777,6 +2824,11 @@ LRESULT TopBarWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             return 0;
         }
+        bool overName = nameRect.Contains(pt);
+        if (overName != nameHot) {
+            nameHot = overName;
+            HwndInvalidate(hwnd, false);
+        }
         int idx = SlotFromPoint(pt);
         int oldHotIdx = hotIdx;
         SetHot(idx);
@@ -2801,6 +2853,10 @@ LRESULT TopBarWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 
     if (msg == WM_MOUSELEAVE) {
         trackingMouse = false;
+        if (nameHot) {
+            nameHot = false;
+            HwndInvalidate(hwnd, false);
+        }
         if (hotIdx == 0 && gTopBarSlots[0].item == TopBarItem::Preview) {
             SchedulePreviewClose();
         }
@@ -2823,7 +2879,7 @@ LRESULT TopBarWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             CommitSavedPageRename();
         }
         int clickedSlot = SlotFromPoint(pt);
-        if (clickedSlot != 0 || gTopBarSlots[0].item != TopBarItem::Preview) {
+        if (!nameRect.Contains(pt) && (clickedSlot != 0 || gTopBarSlots[0].item != TopBarItem::Preview)) {
             CloseTouchDocumentPreview(win);
         }
         for (int i = 0; i < len(savedCloseRects); i++) {
@@ -3074,6 +3130,12 @@ LRESULT TopBarWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 HwndInvalidate(hwnd, false);
                 return 0;
             }
+        }
+        if (nameRect.Contains(pt) && win && win->IsDocLoaded()) {
+            // the name drop-down: the open-documents switcher, as on Android
+            PinPreview(hwnd, PreviewAnchorRect(nameRect));
+            HwndInvalidate(hwnd, false);
+            return 0;
         }
         int idx = SlotFromPoint(pt);
         if (idx >= 0 && win && win->IsDocLoaded()) {
