@@ -381,6 +381,9 @@
     <ClInclude Include="..\src\Settings.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\SettingsWindow.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\ShortcutParse.h">
       <Filter>src</Filter>
     </ClInclude>
@@ -939,6 +942,9 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\SelectionTranslate.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\SettingsWindow.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\ShortcutParse.cpp">

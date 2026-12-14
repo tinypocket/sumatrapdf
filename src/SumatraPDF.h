@@ -14,6 +14,7 @@ struct RenderedBitmap;
 // re-render a file's thumbnail in the background, with no tab or controller
 // involved. Used to migrate thumbnails cached at an older card size.
 void CreateThumbnailFromFileAsync(FileState*);
+void RefreshThumbnailAtLastPage(FileState*);
 void CreateThumbnailFromFileAsync(Str filePath, int pageNo, const Func1<RenderedBitmap*>* onRendered);
 struct MainWindow;
 // true when the caption is the redesign's slim title strip rather than tabs

@@ -2303,6 +2303,9 @@ static void DrawHomeListRow(HomePageLayout& l, ThumbnailLayout& thumb, HFONT fon
     ImageList_Draw(l.himlOpen, (int)TbIcon::Pin, hdc, thumb.rcListPin.x, thumb.rcListPin.y, ILD_NORMAL);
 }
 
+// defined with the touch cards below
+static WindowTab* FindTouchOpenTabByPath(Str filePath);
+
 static void DrawHomePageLayout(HomePageLayout& l) {
     bool isRtl = IsUIRtl();
     auto* hdc = l.hdc;
@@ -2409,6 +2412,10 @@ static void DrawHomePageLayout(HomePageLayout& l) {
             RemoveThumbnail(fs);
             CreateThumbnailFromFileAsync(fs);
             thumbImg = nullptr;
+        }
+        // show the page last read (see RefreshThumbnailAtLastPage)
+        if (thumbImg && !FindTouchOpenTabByPath(fs->filePath)) {
+            RefreshThumbnailAtLastPage(fs);
         }
         if (thumbImg) {
             thumb.szThumb = thumbImg->GetSize();
@@ -2657,6 +2664,13 @@ static void DrawTouchFileCardPath(MainWindow* win, HDC hdc, Str filePath, FileSt
     // the card's rounded corners so the bitmap's square ones don't poke out.
     Rect thumbRc = card;
     RenderedBitmap* thumb = explicitThumbnail ? explicitThumbnail : (fs ? LoadThumbnail(fs) : nullptr);
+    // the card shows the page last read: when that moved on since the picture
+    // was made (closed by quitting, or a thumbnail from before this was
+    // recorded), make it again. Not while the file is open - it'd chase the
+    // reader page by page; closing the tab refreshes it.
+    if (thumb && fs && !explicitThumbnail && !FindTouchOpenTabByPath(filePath)) {
+        RefreshThumbnailAtLastPage(fs);
+    }
     if (thumb) {
         Size src = thumb->GetSize();
         // The page covers the card the way a photo thumbnail does: scaled until
@@ -2990,9 +3004,10 @@ static void DrawTouchRecentCards(MainWindow* win, HDC hdc, const Rect& contentRc
     StrVec filterWords;
     CollectHomePageFiles(win, files, filterWords);
     Vec<FileState*> pinned;
+    Vec<FileState*> later; // Keep for later, unless pinned (pinned wins)
     Vec<FileState*> recent;
     for (FileState* fs : files) {
-        (fs->isPinned ? pinned : recent).Append(fs);
+        (fs->isPinned ? pinned : fs->isReadingLater ? later : recent).Append(fs);
     }
 
     int pad = DpiScale(hdc, 24);
@@ -3041,9 +3056,11 @@ static void DrawTouchRecentCards(MainWindow* win, HDC hdc, const Rect& contentRc
 
     int columns = TouchCardColumns(win->hwndCanvas, contentRc.dx - 2 * pad);
     int pinnedRows = TouchCardRows(len(pinned), columns);
+    int laterRows = TouchCardRows(len(later), columns);
     int recentRows = TouchCardRows(len(recent), columns);
     int contentDy = pad + folderBlockDy +
                     (pinnedRows ? DpiScale(hdc, 31) + pinnedRows * cardBlockDy + (pinnedRows - 1) * gap + gap : 0) +
+                    (laterRows ? DpiScale(hdc, 31) + laterRows * cardBlockDy + (laterRows - 1) * gap + gap : 0) +
                     DpiScale(hdc, 31) + recentRows * cardBlockDy + std::max(0, recentRows - 1) * gap + pad;
     win->libraryFilesScrollMaxY = std::max(0, contentDy - contentRc.dy);
     win->libraryFilesScrollY = std::clamp(win->libraryFilesScrollY, 0, win->libraryFilesScrollMaxY);
@@ -3055,7 +3072,7 @@ static void DrawTouchRecentCards(MainWindow* win, HDC hdc, const Rect& contentRc
     IntersectClipRect(hdc, contentRc.x, contentRc.y, contentRc.x + contentRc.dx, contentBottom);
     int y = contentRc.y + pad - win->libraryFilesScrollY;
     auto drawGroup = [&](Str label, const Vec<FileState*>& group, bool showProgress) {
-        if (len(group) == 0 && str::Eq(label, StrL("PINNED"))) {
+        if (len(group) == 0 && (str::Eq(label, StrL("PINNED")) || str::Eq(label, StrL("READING LATER")))) {
             return;
         }
         Rect labelRc{contentX, y, contentDx, DpiScale(hdc, 18)};
@@ -3079,6 +3096,9 @@ static void DrawTouchRecentCards(MainWindow* win, HDC hdc, const Rect& contentRc
     // the section is currently drawn (it is skipped when nothing is pinned)
     HomePageSetPinAnchor(win, false, Rect{contentX, y, contentDx, DpiScale(hdc, 18)});
     drawGroup(StrL("PINNED"), pinned, false);
+    // files kept for later (the context menu's Keep for Later), with how far
+    // into each the reader got
+    drawGroup(StrL("READING LATER"), later, true);
 
     // folder pills sit between the pinned files and the recent ones
     if (len(pillRects) > 0) {
@@ -3113,11 +3133,11 @@ static void DrawTouchRecentCards(MainWindow* win, HDC hdc, const Rect& contentRc
 
     // on a first run the welcome panel is the whole view; a "RECENT" heading
     // over an empty area would just be noise above it
-    bool firstRunEmpty = len(pinned) == 0 && len(recent) == 0 && len(filterWords) == 0 && TouchLibraryIsFirstRun();
+    bool firstRunEmpty = len(pinned) == 0 && len(later) == 0 && len(recent) == 0 && len(filterWords) == 0 && TouchLibraryIsFirstRun();
     if (!firstRunEmpty) {
         drawGroup(StrL("RECENT"), recent, true);
     }
-    if (len(pinned) == 0 && len(recent) == 0) {
+    if (len(pinned) == 0 && len(later) == 0 && len(recent) == 0) {
         if (firstRunEmpty) {
             Rect area{contentX, y, contentDx, std::max(0, contentBottom - y)};
             DrawTouchLibraryFirstRun(win, hdc, area);

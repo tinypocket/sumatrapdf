@@ -623,6 +623,7 @@ function sumatrapdf_files()
     "AvifReader.*",
     "AdvancedSettingsDialog.*",
     "ChangeThemeDialog.*",
+    "SettingsWindow.*",
     "AppSettings.*",
     "AppTools.*",
     "BrowserLogins.*",

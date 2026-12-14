@@ -1075,7 +1075,7 @@ bool TopBarWnd::Layout(HDC hdc, Rect* rects) {
     // It is a drop-down (the open-documents count and a chevron) that opens the
     // switcher, standing in for the tab strip. Skipped when the tab strip is
     // showing: the tabs already switch, and the active one carries this title.
-    if (railMode && hasDoc && !SettingsUseTabs()) {
+    if (railMode && hasDoc && !SettingsUseTabs() && !win->captionBtn[CB_DOC_SWITCH].visible) {
         Str title = win->CurrentTab()->GetTabTitle();
         HFONT titleFont = TopBarFontWeighted(hdc, kFontSizeBody, kFontWeightStrong);
         Size titleSz = HdcGetTextExtentPoint32Font(hdc, title, titleFont);

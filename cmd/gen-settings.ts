@@ -648,6 +648,13 @@ const fileSettings: Field[] = [
       "recently opened documents don't displace it",
   ),
   field(
+    "IsReadingLater",
+    Bool,
+    false,
+    "if true, the document is on the Library's Reading later list (Keep for later), " +
+      "shown in its own section until it is taken off",
+  ).ver("3.7"),
+  field(
     "IsMissing",
     Bool,
     false,
@@ -703,6 +710,15 @@ const fileSettings: Field[] = [
     "fraction of each page's height cropped off the bottom for this document; see TrimTop",
   ).ver("3.8"),
   field("PageNo", Int, 1, "number of the last read page"),
+  field(
+    "ThumbnailPageNo",
+    Int,
+    0,
+    "page the cached Library / home page thumbnail shows (0: not recorded, taken as page 1). " +
+      "When the last read page differs, the thumbnail is made again on close",
+  )
+    .ver("3.7")
+    .internal(),
   field("Zoom", Str, "fit page", "zoom (in %) or one of those values: fit page, fit width, fit height, fit content"),
   field("Rotation", Int, 0, "how far pages have been rotated as a multiple of 90 degrees"),
   field(

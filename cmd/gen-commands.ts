@@ -281,6 +281,7 @@ export const commands = [
     "CmdToggleDrawMode", "Draw on Document",
     "CmdDrawUndo", "Undo Last Drawing",
     "CmdTogglePhoneLayout", "Phone Layout",
+    "CmdReadingLaterSelectedDocument", "Keep Selected Document For Later",
     "CmdNone", "Do nothing",
 ];
 

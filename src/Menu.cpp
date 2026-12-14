@@ -1162,6 +1162,11 @@ static MenuDef menuDefContextStart[] = {
         CmdPinSelectedDocument,
     },
     {
+        // the Library's Reading later list, as on the Android app
+        _TRN("Keep for &Later"),
+        CmdReadingLaterSelectedDocument,
+    },
+    {
         kMenuSeparator,
         0,
     },
@@ -1893,8 +1898,10 @@ void OnAboutContextMenu(MainWindow* win, int x, int y) {
     }
     if (fs) {
         MenuSetChecked(popup, CmdPinSelectedDocument, fs->isPinned);
+        MenuSetChecked(popup, CmdReadingLaterSelectedDocument, fs->isReadingLater);
     } else {
         MenuRemove(popup, CmdPinSelectedDocument);
+        MenuRemove(popup, CmdReadingLaterSelectedDocument);
         MenuRemove(popup, CmdForgetSelectedDocument);
     }
     RemoveBadMenuSeparators(popup);
@@ -1938,6 +1945,14 @@ void OnAboutContextMenu(MainWindow* win, int x, int y) {
         return;
     }
 
+    if (CmdReadingLaterSelectedDocument == cmd && fs) {
+        fs->isReadingLater = !fs->isReadingLater;
+        SaveSettings();
+        win->DeleteToolTip();
+        win->RedrawAll(true);
+        return;
+    }
+
     if (CmdForgetSelectedDocument == cmd) {
         ForgetFileFromFrequentlyRead(win, path);
         return;
@@ -1953,6 +1968,8 @@ void ForgetFileFromFrequentlyRead(MainWindow* win, Str filePath) {
         return;
     }
     TempStr path = str::DupTemp(fs->filePath);
+    // forgetting a file also takes it off Reading later
+    fs->isReadingLater = false;
     if (len(*fs->favorites) > 0) {
         // only hide documents with favorites
         gFileHistory.MarkFileInexistent(fs->filePath, true);

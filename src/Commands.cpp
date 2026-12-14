@@ -287,6 +287,7 @@ static SeqStrings gCommandNames =
     "CmdToggleDrawMode\0"
     "CmdDrawUndo\0"
     "CmdTogglePhoneLayout\0"
+    "CmdReadingLaterSelectedDocument\0"
     "CmdNone\0"
     "\0";
 
@@ -563,6 +564,7 @@ static i32 gCommandIds[] = {
     CmdToggleDrawMode,
     CmdDrawUndo,
     CmdTogglePhoneLayout,
+    CmdReadingLaterSelectedDocument,
     CmdNone,
 };
 
@@ -839,6 +841,7 @@ SeqStrings gCommandDescriptions =
     "Draw on Document\0"
     "Undo Last Drawing\0"
     "Phone Layout\0"
+    "Keep Selected Document For Later\0"
     "Do nothing\0"
     "\0";
 // clang-format on

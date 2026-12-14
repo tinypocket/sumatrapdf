@@ -137,9 +137,9 @@ void UpdateTabWidth(MainWindow* win) {
     }
     bool showSingleTab = SettingsUseTabs() || win->tabsInTitlebar;
     bool showTabs = (nDocTabs > 1) || (showSingleTab && (nDocTabs > 0));
-    // the phone layout keeps the tab strip only with tabs turned on; otherwise
-    // the document name in the top bar is the switcher
-    if (IsPhoneLayout(win) && !SettingsUseTabs()) {
+    // the touch chrome keeps the tab strip only with tabs turned on; otherwise
+    // the document name beside Back / Forward is the switcher
+    if ((IsPhoneLayout(win) || IsTouchChrome(win)) && !SettingsUseTabs()) {
         showTabs = false;
     }
     // TabWidth is stored in logical (96-DPI) units, same as other layout

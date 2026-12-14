@@ -873,6 +873,11 @@ FileStates [
     ; recently opened documents don't displace it
     IsPinned = false
 
+    ; if true, the document is on the Library's Reading later list (Keep for
+    ; later), shown in its own section until it is taken off (introduced in
+    ; version 3.7)
+    IsReadingLater = false
+
     ; if true, the file is considered missing and won't be shown in any list
     IsMissing = false
 
@@ -906,6 +911,11 @@ FileStates [
 
     ; number of the last read page
     PageNo = 1
+
+    ; page the cached Library / home page thumbnail shows (0: not recorded,
+    ; taken as page 1). When the last read page differs, the thumbnail is made
+    ; again on close (introduced in version 3.7)
+    ThumbnailPageNo = 0
 
     ; zoom (in %) or one of those values: fit page, fit width, fit height, fit
     ; content

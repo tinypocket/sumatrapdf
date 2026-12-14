@@ -258,7 +258,9 @@ void FileHistory::Purge(bool alwaysUseDefaultState) const {
         FileState* state = (*states)[j - 1];
         // never forget pinned documents, documents we've remembered a password for and
         // documents for which there are favorites
-        if (state->isPinned || len(state->decryptionKey) > 0 || len(*state->favorites) > 0) {
+        // nor ones kept for later (the Library's Reading later list)
+        if (state->isPinned || state->isReadingLater || len(state->decryptionKey) > 0 ||
+            len(*state->favorites) > 0) {
             continue;
         }
         // NOLINTNEXTLINE(bugprone-branch-clone): each branch documents a different reason to forget

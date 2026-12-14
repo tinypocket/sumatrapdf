@@ -113,6 +113,7 @@
 #include "CommandPalette.h"
 #include "AdvancedSettingsDialog.h"
 #include "ChangeThemeDialog.h"
+#include "SettingsWindow.h"
 #include "NavFilesInFolder.h"
 #include "Installer.h"
 #include "RegistryPreview.h"
@@ -1133,6 +1134,10 @@ struct CreateThumbnailFromFileData {
     // page-1 thumbnails go through the on-disk cache (%APPDATA%/sumatrapdfcache),
     // the same one the file history uses, so a Library card only renders once
     bool useDiskCache = false;
+    // render even though a cached one exists (it shows another page), then
+    // replace it in the cache
+    bool refresh = false;
+    bool loadedFromCache = false;
     Pixmap* bmp = nullptr;
     RenderedBitmap* thumbnail = nullptr;
     ~CreateThumbnailFromFileData() {
@@ -1180,8 +1185,17 @@ static void CreateThumbnailFromFileFinish(CreateThumbnailFromFileData* d) {
         if (fs && thumbnail && !thumbnail->GetSize().IsEmpty()) {
             delete fs->thumbnail;
             fs->thumbnail = thumbnail;
+            // a thumbnail loaded from the cache keeps the page it was made of
+            if (d->refresh || !d->loadedFromCache) {
+                fs->thumbnailPageNo = d->pageNo;
+            }
         } else {
             delete thumbnail;
+            // a page that won't render keeps the old picture rather than
+            // being tried again on every paint
+            if (fs && d->refresh) {
+                fs->thumbnailPageNo = d->pageNo;
+            }
         }
     }
     delete d;
@@ -1194,9 +1208,10 @@ static void QueueThumbnailFromFileFinish(CreateThumbnailFromFileData* d) {
 }
 
 static void CreateThumbnailFromFileThread(CreateThumbnailFromFileData* d) {
-    if (d->useDiskCache) {
+    if (d->useDiskCache && !d->refresh) {
         d->thumbnail = LoadThumbnailForFile(d->filePath);
         if (d->thumbnail) {
+            d->loadedFromCache = true;
             QueueThumbnailFromFileFinish(d);
             return;
         }
@@ -1214,6 +1229,7 @@ static void CreateThumbnailFromFileThread(CreateThumbnailFromFileData* d) {
         return;
     }
     int pageNo = std::clamp(d->pageNo, 1, pageCount);
+    d->pageNo = pageNo; // what the thumbnail ends up showing
     RectF pageRect = engine->PageMediabox(pageNo);
     if (pageRect.IsEmpty()) {
         engine->Release();
@@ -1252,7 +1268,39 @@ void CreateThumbnailFromFileAsync(FileState* ds) {
     gThumbnailPathsPending.Append(ds->filePath);
     auto* d = new CreateThumbnailFromFileData();
     d->filePath = str::Dup(ds->filePath);
+    // the page the reader is on, so the card shows where they left off
+    d->pageNo = std::max(1, ds->pageNo);
     d->useDiskCache = true;
+    QueueThumbnailRender(d);
+}
+
+// Recent files' cards show the page last read, as on the Android app. A
+// thumbnail is made when a file is first opened; when its last read page has
+// moved on since, this renders it again (in the background, through the same
+// queue, keeping the old picture until the new one is in). Pre-3.7.48
+// thumbnails record no page (0) and count as page 1.
+void RefreshThumbnailAtLastPage(FileState* ds) {
+    if (!ds || len(ds->filePath) == 0 || ds->isMissing || !gGlobalPrefs->showStartPage) {
+        return;
+    }
+    if (!HasPermission(Perm::SavePreferences) || path::IsCloudPlaceholder(ds->filePath)) {
+        return;
+    }
+    int want = std::max(1, ds->pageNo);
+    if (want == std::max(1, ds->thumbnailPageNo) || gThumbnailPathsPending.Contains(ds->filePath)) {
+        return;
+    }
+    // only replace one that exists: files without one (password protected
+    // without a remembered key, say) are left that way on purpose
+    if (!HasThumbnail(ds)) {
+        return;
+    }
+    gThumbnailPathsPending.Append(ds->filePath);
+    auto* d = new CreateThumbnailFromFileData();
+    d->filePath = str::Dup(ds->filePath);
+    d->pageNo = want;
+    d->useDiskCache = true;
+    d->refresh = true;
     QueueThumbnailRender(d);
 }
 
@@ -4906,6 +4954,12 @@ void CloseTab(WindowTab* tab, bool quitIfLast) {
     // going away and offering undo can't contradict what happened
     ShowTabClosedUndoToast(win, tab);
 
+    // the Library card shows the page the reader stopped on
+    if (tab->ctrl && tab->filePath) {
+        UpdateTabFileDisplayStateForTab(tab);
+        RefreshThumbnailAtLastPage(gFileHistory.FindByPath(tab->filePath));
+    }
+
     // Stop eventual TTS reading
     StopReadAloudIfSourceTab(tab);
 
@@ -7301,40 +7355,12 @@ static void OnMenuChangeScrollbar(HWND hwnd) {
     }
 }
 
-static void ShowOptionsDialog(HWND hwnd) {
-    if (!HasPermission(Perm::SavePreferences)) {
-        return;
-    }
-
-    if (IDOK != Dialog_Settings(hwnd, gGlobalPrefs)) {
-        return;
-    }
-
-    if (!SettingsRememberOpenedFiles()) {
-        gFileHistory.Clear(true);
-        EmptyThumbnailCacheDirectory();
-    }
-    UpdateDocumentColors();
-    ApplySettingsToOpenWindows();
-
-    // note: ideally we would also update state for useTabs changes but that's complicated since
-    // to do it right we would have to convert tabs to windows. When moving no tabs -> tabs,
-    // there's no problem. When moving tabs -> no tabs, a half solution would be to only
-    // call SetTabsInTitlebar() for windows that have only one tab, but that's somewhat inconsistent
-    SaveSettings();
-}
-
 // TODO: should use currently active window, but most of the time
 // there's only one window
 void MaybeRedrawHomePage() {
     if (len(gWindows) > 0 && gWindows[0]->IsCurrentTabAbout()) {
         gWindows[0]->RedrawAll(true);
     }
-}
-
-static void ShowOptionsDialog(MainWindow* win) {
-    ShowOptionsDialog(win->hwndFrame);
-    MaybeRedrawHomePage();
 }
 
 static void SetInverseSearch(MainWindow* win) {
@@ -10472,7 +10498,8 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
         } break;
 
         case CmdOptions:
-            ShowOptionsDialog(win);
+            // the Settings window replaces the old Options dialog
+            ShowSettingsWindow(win);
             break;
 
         case CmdAdvancedOptions:
@@ -11275,6 +11302,10 @@ static void MenuBarAsPopupMenu(MainWindow* win, Rect btnRect) {
 
 static void HandleCaptionClick(MainWindow* win, int btnIdx) {
     switch (btnIdx) {
+        case CB_DOC_SWITCH:
+            ShowTouchDocumentPreview(win, win->hwndFrame, win->captionBtn[CB_DOC_SWITCH].rect);
+            HwndInvalidateRect(win->hwndFrame, win->captionBtn[CB_DOC_SWITCH].rect, false);
+            break;
         case CB_MINIMIZE:
             PostMessageW(win->hwndFrame, WM_SYSCOMMAND, SC_MINIMIZE, 0);
             break;
@@ -11597,10 +11628,46 @@ void RepaintCaptionNavButtons(MainWindow* win) {
     }
 }
 
+// open documents, leaving out the home (about) tab, as the rail's count does
+static int CaptionDocCount(MainWindow* win) {
+    int n = 0;
+    for (int t = 0; win && t < win->TabCount(); t++) {
+        WindowTab* tab = win->GetTab(t);
+        if (tab && !tab->IsAboutTab()) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static HFONT CaptionDocSwitchFont(HDC hdc) {
+    return HdcGetUiFont(hdc, kFontSizeBody, FW_SEMIBOLD);
+}
+
+// the name drop-down's width: padding, the name (capped), the count, the chevron
+static int CaptionDocSwitchDx(MainWindow* win, int maxDx) {
+    WindowTab* tab = win->CurrentTab();
+    if (!tab || tab->IsAboutTab()) {
+        return 0;
+    }
+    HWND hwnd = win->hwndFrame;
+    HDC hdc = GetDC(hwnd);
+    int nameDx = HdcMeasureText(hdc, tab->GetTabTitle(), CaptionDocSwitchFont(hdc)).dx;
+    int countDx = 0;
+    if (CaptionDocCount(win) > 1) {
+        countDx = HdcMeasureText(hdc, fmt(" %d", CaptionDocCount(win)), HdcGetUiFont(hdc, kFontSizeMeta)).dx;
+    }
+    ReleaseDC(hwnd, hdc);
+    int extra = DpiScale(hwnd, 10 + 6 + 10 + 10) + countDx;
+    int dx = std::min(nameDx, DpiScale(hwnd, 320)) + extra;
+    return dx <= maxDx ? dx : 0;
+}
+
 void RelayoutCaption(MainWindow* win) {
     for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
         win->captionBtn[i].id = i;
     }
+    win->captionBtn[CB_DOC_SWITCH].visible = false;
     win->captionBtn[CB_NAV_BACK].visible = false;
     win->captionBtn[CB_NAV_FORWARD].visible = false;
     Rect rc = win->captionRect;
@@ -11912,6 +11979,17 @@ void RelayoutCaption(MainWindow* win) {
             int navDx = LayoutCaptionNavButtons(win, rc.x, tabY, tabDy, tabDy, false);
             rc.x += navDx;
             rc.dx -= navDx;
+            // with the tab strip off, the document's name follows the arrows as
+            // a drop-down to switch documents (as on Android)
+            if (titleOnly && IsTouchChrome(win) && !SettingsUseTabs()) {
+                int switchDx = CaptionDocSwitchDx(win, rc.dx - DpiScale(win->hwndFrame, 120));
+                if (switchDx > 0) {
+                    win->captionBtn[CB_DOC_SWITCH].rect = {rc.x + DpiScale(win->hwndFrame, 4), tabY, switchDx, tabDy};
+                    win->captionBtn[CB_DOC_SWITCH].visible = true;
+                    rc.x += switchDx + DpiScale(win->hwndFrame, 4);
+                    rc.dx -= switchDx + DpiScale(win->hwndFrame, 4);
+                }
+            }
 
             if (showUpdate) {
                 rc.dx -= updateDx;
@@ -12135,6 +12213,58 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
         SetTextColor(hdc, fg);
         HdcDrawText(hdc, _TRA("Update"), label, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX,
                     HdcGetUiFont(hdc, 12, FW_SEMIBOLD));
+    } else if (button == CB_DOC_SWITCH) {
+        SolidBrush bgBrDoc(GdiRgbFromCOLORREF(captionBg));
+        gfx.FillRectangle(&bgBrDoc, rButton.x, rButton.y, rButton.dx, rButton.dy);
+        HWND hwnd = win->hwndFrame;
+        if (stateId == CBS_HOT || stateId == CBS_PUSHED) {
+            COLORREF hotBg = AccentColor(captionBg, stateId == CBS_PUSHED ? 40 : 20);
+            Rect chip = rButton;
+            chip.Inflate(0, -DpiScale(hwnd, 4));
+            int d = DpiScale(hwnd, 12);
+            Gdiplus::GraphicsPath chipPath;
+            chipPath.AddArc(chip.x, chip.y, d, d, 180.0f, 90.0f);
+            chipPath.AddArc(chip.x + chip.dx - d, chip.y, d, d, 270.0f, 90.0f);
+            chipPath.AddArc(chip.x + chip.dx - d, chip.y + chip.dy - d, d, d, 0.0f, 90.0f);
+            chipPath.AddArc(chip.x, chip.y + chip.dy - d, d, d, 90.0f, 90.0f);
+            chipPath.CloseFigure();
+            SolidBrush chipBr(GdiRgbFromCOLORREF(hotBg));
+            gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            gfx.FillPath(&chipBr, &chipPath);
+        }
+        int padX = DpiScale(hwnd, 10);
+        int chevHalf = DpiScale(hwnd, 4);
+        int chevCx = rButton.x + rButton.dx - padX - chevHalf;
+        int textRight = chevCx - chevHalf - DpiScale(hwnd, 6);
+        SetBkMode(hdc, TRANSPARENT);
+        int nDocs = CaptionDocCount(win);
+        if (nDocs > 1) {
+            HFONT countFont = HdcGetUiFont(hdc, kFontSizeMeta);
+            TempStr count = fmt(" %d", nDocs);
+            int countDx = HdcMeasureText(hdc, count, countFont).dx;
+            textRight -= countDx;
+            SetTextColor(hdc, ThemeWindowDarkerTextColor());
+            HdcDrawText(hdc, count, Rect{textRight, rButton.y, countDx, rButton.dy},
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, countFont);
+        }
+        WindowTab* tab = win->CurrentTab();
+        if (tab) {
+            SetTextColor(hdc, ThemeWindowTextColor());
+            Rect name{rButton.x + padX, rButton.y, textRight - rButton.x - padX, rButton.dy};
+            HdcDrawText(hdc, tab->GetTabTitle(), name, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
+                        CaptionDocSwitchFont(hdc));
+        }
+        u8 r, g, b;
+        UnpackColor(ThemeWindowDarkerTextColor(), r, g, b);
+        gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Pen chevPen(Color(255, r, g, b), (float)DpiScale(hwnd, 15) / 10.0f);
+        chevPen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+        chevPen.SetLineJoin(Gdiplus::LineJoinRound);
+        float cy = (float)rButton.y + (float)rButton.dy / 2.0f;
+        float h = (float)chevHalf;
+        Gdiplus::PointF pts[3] = {{(float)chevCx - h, cy - h / 2.0f}, {(float)chevCx, cy + h / 2.0f},
+                                  {(float)chevCx + h, cy - h / 2.0f}};
+        gfx.DrawLines(&chevPen, pts, 3);
     } else if (button == CB_NAV_BACK || button == CB_NAV_FORWARD) {
         SolidBrush bgBrNav(GdiRgbFromCOLORREF(captionBg));
         gfx.FillRectangle(&bgBrNav, rButton.x, rButton.y, rButton.dx, rButton.dy);
@@ -12192,6 +12322,19 @@ static WCHAR gMenuAccelPressed = 0;
 
 static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, bool* callDef, MainWindow* win) {
     switch (msg) {
+        case WM_SETTEXT: {
+            // the title changes with the current document: resize the name drop-down
+            LRESULT res = DefWindowProcW(hwnd, msg, wp, lp);
+            if (win->tabsInTitlebar && IsTouchChrome(win)) {
+                RelayoutCaption(win);
+                HwndInvalidateRect(hwnd, win->captionRect, false);
+                if (win->hwndTopBar) {
+                    HwndInvalidate(win->hwndTopBar, false);
+                }
+            }
+            *callDef = false;
+            return res;
+        }
         case WM_SETTINGCHANGE:
             if (wp == SPI_SETNONCLIENTMETRICS) {
                 RelayoutCaption(win);
@@ -12268,7 +12411,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                 HdcFillRect(memDC, ToRect(rcFill), brCap);
                 DeleteObject(brCap);
             }
-            if (touchTitleStrip && !win->titleRect.IsEmpty()) {
+            if (touchTitleStrip && !win->titleRect.IsEmpty() && !win->captionBtn[CB_DOC_SWITCH].visible) {
                 WindowTab* tab = win->CurrentTab();
                 Str title = tab ? tab->GetTabTitle() : Str();
                 Str caption = title ? fmt("%s  —  %s", title, StrL(kAppName)) : StrL(kAppName);
@@ -12508,9 +12651,12 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             break;
 
         case WM_LBUTTONDOWN: {
-            CloseTouchDocumentOverlays(win);
             Point ptd{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             int btnIdx = CaptionButtonAt(win, ptd);
+            // the name drop-down toggles the switcher itself on release
+            if (btnIdx != CB_DOC_SWITCH) {
+                CloseTouchDocumentOverlays(win);
+            }
             if (btnIdx >= 0) {
                 win->captionBtn[btnIdx].pressed = true;
                 RepaintButton(hwnd, btnIdx, win);

@@ -67,6 +67,9 @@ enum CaptionButtons {
     CB_SYSTEM_MENU,
     CB_NAV_BACK,
     CB_NAV_FORWARD,
+    // the document name beside Back / Forward, a drop-down that opens the
+    // open-documents switcher (touch chrome with tabs off)
+    CB_DOC_SWITCH,
     CB_BTN_COUNT
 };
 
