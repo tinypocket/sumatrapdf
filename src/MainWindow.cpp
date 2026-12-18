@@ -38,6 +38,7 @@
 #include "TopBar.h"
 #include "SelectionToolbar.h"
 #include "DrawMode.h"
+#include "ContentEdit.h"
 #include "FindBar.h"
 #include "FindWindow.h"
 #include "SearchAndDDE.h"
@@ -184,6 +185,7 @@ MainWindow::~MainWindow() {
 
     DeleteSelectionToolbar(this);
     DeleteDrawMode(this);
+    DeleteContentEdit(this);
 
     delete linkHandler;
     delete buffer;

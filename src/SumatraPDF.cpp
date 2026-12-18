@@ -84,6 +84,7 @@
 #include "SelectTextKeyboard.h"
 #include "SelectionToolbar.h"
 #include "DrawMode.h"
+#include "ContentEdit.h"
 #include "Recovery.h"
 #include "ScreenshotCapture.h"
 #include "Screenshot.h"
@@ -7972,6 +7973,12 @@ static bool FrameOnKeydown(MainWindow* win, WPARAM key, LPARAM lp) {
         return true;
     }
 
+    // content edit mode: Esc, Delete, the arrows, Enter and Ctrl+Z act on
+    // the selected element of the page
+    if (ContentEditOnKeyDown(win, key)) {
+        return true;
+    }
+
     if (VK_ESCAPE == key) {
         // Esc drops the stroke being drawn, or else leaves draw mode
         if (DrawModeCancelStroke(win)) {
@@ -11117,7 +11124,12 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             break;
 
         case CmdToggleDrawMode:
+            ExitContentEdit(win);
             ToggleDrawMode(win);
+            break;
+
+        case CmdToggleEditContent:
+            ToggleContentEdit(win);
             break;
 
         case CmdDrawUndo:
@@ -12251,7 +12263,8 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
         if (tab) {
             SetTextColor(hdc, ThemeWindowTextColor());
             Rect name{rButton.x + padX, rButton.y, textRight - rButton.x - padX, rButton.dy};
-            HdcDrawText(hdc, tab->GetTabTitle(), name, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
+            HdcDrawText(hdc, tab->GetTabTitle(), name,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
                         CaptionDocSwitchFont(hdc));
         }
         u8 r, g, b;
@@ -12262,8 +12275,8 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
         chevPen.SetLineJoin(Gdiplus::LineJoinRound);
         float cy = (float)rButton.y + (float)rButton.dy / 2.0f;
         float h = (float)chevHalf;
-        Gdiplus::PointF pts[3] = {{(float)chevCx - h, cy - h / 2.0f}, {(float)chevCx, cy + h / 2.0f},
-                                  {(float)chevCx + h, cy - h / 2.0f}};
+        Gdiplus::PointF pts[3] = {
+            {(float)chevCx - h, cy - h / 2.0f}, {(float)chevCx, cy + h / 2.0f}, {(float)chevCx + h, cy - h / 2.0f}};
         gfx.DrawLines(&chevPen, pts, 3);
     } else if (button == CB_NAV_BACK || button == CB_NAV_FORWARD) {
         SolidBrush bgBrNav(GdiRgbFromCOLORREF(captionBg));

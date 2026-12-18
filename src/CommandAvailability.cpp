@@ -225,6 +225,7 @@ static UINT_PTR removeIfAnnotsNotSupported[] = {
     CmdCreateAnnotImageFromClipboard,
     CmdToggleDrawMode,
     CmdDrawUndo,
+    CmdToggleEditContent,
     0,
 };
 

@@ -37,6 +37,7 @@
 #include "Tabs.h"
 #include "Favorites.h"
 #include "DrawMode.h"
+#include "ContentEdit.h"
 #include "Recovery.h"
 #include "TopBar.h"
 #include "Theme.h"
@@ -2694,6 +2695,12 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     bool hasDoc = win->AsFixed() != nullptr;
     uint enabled = hasDoc ? MF_ENABLED : (MF_DISABLED | MF_GRAYED);
     uint flags = MF_STRING | (on ? MF_CHECKED : MF_UNCHECKED) | enabled;
+    if (CanEditContent(win)) {
+        // move, resize, delete and retype what is on the page itself
+        uint editFlags = MF_STRING | (IsContentEditOn(win) ? MF_CHECKED : MF_UNCHECKED);
+        AppendMenuW(popup, editFlags, CmdToggleEditContent, L"Edit page content");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(popup, flags, kOverflowSmartMargins, L"Smart margins");
     // only does anything on top of the margin trim, so it follows it and greys
     // out until it is on
@@ -2752,7 +2759,8 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
         HwndInvalidate(hwnd, false);
         return;
     }
-    if (cmd == CmdRotateRight || cmd == CmdToggleDrawMode || cmd == CmdInvertColors || cmd == CmdToggleLightDarkTheme) {
+    if (cmd == CmdRotateRight || cmd == CmdToggleDrawMode || cmd == CmdToggleEditContent || cmd == CmdInvertColors ||
+        cmd == CmdToggleLightDarkTheme) {
         HwndSendCommand(win->hwndFrame, cmd);
         HwndInvalidate(hwnd, false);
         return;

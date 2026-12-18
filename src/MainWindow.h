@@ -6,6 +6,7 @@
 
 struct DoubleBuffer;
 struct DrawModeState;
+struct ContentEditState;
 struct Edit;
 struct WebviewWnd;
 struct LinkHandler;
@@ -753,6 +754,8 @@ struct MainWindow {
     bool selectionToolbarShowPending = false;
     // draw mode (DrawMode.cpp): tools, the stroke in progress, undo
     DrawModeState* drawMode = nullptr;
+    // "Edit page content" mode (ContentEdit.cpp)
+    ContentEditState* contentEdit = nullptr;
 
     // set at the beginning of CloseWindow() to prevent
     // processing commands while closing (e.g. reentrancy

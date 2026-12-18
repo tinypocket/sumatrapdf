@@ -42,6 +42,7 @@
 #include "ImageSaveCropResize.h"
 #include "CommandAvailability.h"
 #include "Menu.h"
+#include "ContentEdit.h"
 #include "ReadAloudHighlight.h"
 
 // value associated with menu item for owner-drawn purposes
@@ -1106,6 +1107,10 @@ static MenuDef menuDefContext[] = {
         CmdEditAnnotations,
     },
     {
+        _TRN("Edit Page Content"),
+        CmdToggleEditContent,
+    },
+    {
         _TRN("Create Annotation From Selection"),
         (UINT_PTR)menuDefCreateAnnotFromSelection,
     },
@@ -2095,6 +2100,8 @@ void OnWindowContextMenu(MainWindow* win, int x, int y) {
     MenuUpdatePrintItem(win, popup, true);
     MenuSetEnabled(popup, CmdToggleBookmarks, win->ctrl->HasToc());
     MenuSetChecked(popup, CmdToggleBookmarks, win->uiState.tocVisible);
+    MenuSetChecked(popup, CmdToggleEditContent, IsContentEditOn(win));
+    MenuSetEnabled(popup, CmdToggleEditContent, CanEditContent(win));
 
     MenuSetEnabled(popup, CmdFavoriteToggle, HasFavorites());
     MenuSetChecked(popup, CmdFavoriteToggle, gGlobalPrefs->showFavorites);

@@ -424,6 +424,24 @@ TextExtractionState EngineBase::GetTextExtractionState(int pageNo) {
     return pagesTextState[pageNo - 1];
 }
 
+void EngineBase::InvalidatePageText(int pageNo) {
+    if (pageNo < 1 || pageNo > pageCount) {
+        return;
+    }
+    ScopedMutex scope(&textCacheLock);
+    if (!pagesText || !pagesTextState) {
+        return;
+    }
+    // a background extraction still running will store what it found; it is
+    // at most one edit behind and the next edit invalidates it again
+    if (pagesTextState[pageNo - 1] == TextExtractionState::Pending) {
+        return;
+    }
+    FreePageText(&pagesText[pageNo - 1]);
+    pagesText[pageNo - 1] = PageText();
+    pagesTextState[pageNo - 1] = TextExtractionState::NotExtracted;
+}
+
 void EngineBase::RequestTextExtraction(int pageNo) {
     ReportIf(pageNo < 1 || pageNo > pageCount);
     if (pageNo < 1 || pageNo > pageCount) {

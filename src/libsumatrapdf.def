@@ -1984,3 +1984,22 @@ EXPORTS
 	chm_read_entry
 	chm_get_entries
 	LZX_test_pretree_make_decode_table
+	fz_clear_buffer
+	fz_append_buffer
+	fz_append_data
+	fz_append_string
+	fz_append_byte
+	fz_append_printf
+	fz_windows_1252_from_unicode
+	fz_font_name
+	fz_new_base14_font
+	pdf_dict_put_dict
+	pdf_dict_get_name
+	pdf_add_stream
+	pdf_add_simple_font
+	pdf_add_cid_font
+	pdf_close_processor
+	pdf_drop_processor
+	pdf_new_run_processor
+	pdf_process_glyph
+	pdf_page_contents

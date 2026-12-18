@@ -282,7 +282,8 @@ enum {
     CmdDrawUndo = 471,
     CmdTogglePhoneLayout = 472,
     CmdReadingLaterSelectedDocument = 473,
-    CmdNone = 474,
+    CmdToggleEditContent = 474,
+    CmdNone = 475,
 
     /* range for file history */
     CmdFileHistoryFirst,

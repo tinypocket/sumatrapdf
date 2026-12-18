@@ -630,6 +630,8 @@ function sumatrapdf_files()
     "BrowserUrlUtil.*",
     "Canvas.*",
     "DrawMode.*",
+    "ContentEdit.*",
+    "PdfContentEdit.*",
     "Recovery.*",
     "InkShapes.*",
     "CanvasAboutUI.*",

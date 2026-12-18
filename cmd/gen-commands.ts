@@ -282,6 +282,7 @@ export const commands = [
     "CmdDrawUndo", "Undo Last Drawing",
     "CmdTogglePhoneLayout", "Phone Layout",
     "CmdReadingLaterSelectedDocument", "Keep Selected Document For Later",
+    "CmdToggleEditContent", "Edit Page Content",
     "CmdNone", "Do nothing",
 ];
 

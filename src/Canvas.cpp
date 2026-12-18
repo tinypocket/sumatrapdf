@@ -56,6 +56,7 @@
 #include "SelectTextKeyboard.h"
 #include "SelectionToolbar.h"
 #include "DrawMode.h"
+#include "ContentEdit.h"
 #include "ReadAloudHighlight.h"
 #include "ReadAloudPlaybackBar.h"
 #include "TextToSpeech.h"
@@ -1335,6 +1336,9 @@ static void OnMouseMove(MainWindow* win, int x, int y, WPARAM /*key*/) {
     if (DrawModeOnMouseMove(win, x, y)) {
         return;
     }
+    if (ContentEditOnMouseMove(win, x, y)) {
+        return;
+    }
 
     if (win->InPresentation()) {
         if (PM_BLACK_SCREEN == win->presentation || PM_WHITE_SCREEN == win->presentation) {
@@ -1851,6 +1855,10 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
     if (DrawModeOnMouseDown(win, x, y)) {
         return;
     }
+    // in content edit mode a press picks up an element of the page
+    if (ContentEditOnMouseDown(win, x, y)) {
+        return;
+    }
     if (ToggleSmartMarginAtPoint(win, x, y)) {
         return;
     }
@@ -2019,6 +2027,9 @@ static void OnMouseLeftButtonUp(MainWindow* win, int x, int y, WPARAM key) {
     if (DrawModeOnMouseUp(win, x, y)) {
         return;
     }
+    if (ContentEditOnMouseUp(win, x, y)) {
+        return;
+    }
     DisplayModel* dm = win->AsFixed();
     ReportIf(!dm);
 
@@ -2184,6 +2195,10 @@ static void OnMouseLeftButtonDblClk(MainWindow* win, int x, int y, WPARAM key) {
     // lf("Left button clicked on %d %d", x, y);
     // two quick taps while drawing are two dots, not a double-click
     if (DrawModeOnMouseDown(win, x, y)) {
+        return;
+    }
+    // a double-click on a line of text opens it for retyping
+    if (ContentEditOnDoubleClick(win, x, y)) {
         return;
     }
     auto isLeft = bit::IsMaskSet(key, (WPARAM)MK_LBUTTON);
@@ -2899,6 +2914,7 @@ static bool DrawDocument(MainWindow* win, HDC hdc, Rect rcArea) {
     PaintKeyboardLinkTargets(win, hdc);
     PaintKeyboardTextCaret(win, hdc);
     PaintDrawModeOverlay(win, hdc);
+    PaintContentEditOverlay(win, hdc);
 
     if (!rendering) {
         DebugShowLinks(dm, hdc);
@@ -3061,6 +3077,13 @@ static LRESULT OnSetCursor(MainWindow* win, HWND hwnd) {
     if (IsDrawModeOn(win)) {
         Point pt = HwndGetCursorPos(hwnd);
         if (DrawModeSetCursor(win, pt.x, pt.y)) {
+            win->DeleteToolTip();
+            return TRUE;
+        }
+    }
+    if (IsContentEditOn(win)) {
+        Point pt = HwndGetCursorPos(hwnd);
+        if (ContentEditSetCursor(win, pt.x, pt.y)) {
             win->DeleteToolTip();
             return TRUE;
         }
@@ -4150,6 +4173,10 @@ static void OnTimer(MainWindow* win, HWND hwnd, WPARAM timerId) {
         case kDrawHoldTimerID:
         case kDrawPendingTimerID:
             DrawModeOnTimer(win, timerId);
+            break;
+
+        case kContentEditPendingTimerID:
+            ContentEditOnTimer(win, timerId);
             break;
 
         case kLibraryScrollTimerID:

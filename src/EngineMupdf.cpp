@@ -6497,6 +6497,50 @@ NO_INLINE void MarkNotificationAsModified(EngineMupdf* e, Annotation* annot, Ann
     }
 }
 
+// The page's content stream was rewritten (PdfContentEdit.cpp): forget what
+// was cached from the old one -- the display list, the text, the images and
+// links found in it -- and mark the document as having unsaved changes.
+void EngineMupdfPageContentChanged(EngineMupdf* e, int pageNo) {
+    if (!e || pageNo < 1 || pageNo > e->pageCount) {
+        return;
+    }
+    e->modifiedAnnotations = true;
+    if (gOnAnnotationsModified) {
+        gOnAnnotationsModified(e);
+    }
+    e->InvalidatePageText(pageNo);
+    auto* ctx = e->Ctx();
+    ScopedRecursiveMutex scope(&e->pagesLock);
+    FzPageInfo* pi = e->pages[pageNo - 1];
+    if (!pi) {
+        return;
+    }
+    ScopedMutex rl(&e->renderLock);
+    if (pi->displayList) {
+        fz_drop_display_list(ctx, pi->displayList);
+        pi->displayList = nullptr;
+    }
+    PdfDarkModeInvalidatePage(ctx, pi);
+    for (FitzPageImageInfo* img : pi->images) {
+        if (img && img->image) {
+            fz_drop_image(ctx, img->image);
+            img->image = nullptr;
+        }
+    }
+    DeleteVecMembers(pi->images);
+    DeleteVecMembers(pi->autoLinks);
+    DeleteVecMembers(pi->links);
+    if (pi->retainedLinks) {
+        fz_drop_link(ctx, pi->retainedLinks);
+        pi->retainedLinks = nullptr;
+    }
+    pi->allElements.Reset();
+    pi->elementsNeedRebuilding = true;
+    pi->contentImagesCollected = false;
+    pi->darkLegacySkipDevAbs.Reset();
+    pi->fullyLoaded = false;
+}
+
 // creates Annotation wrapper around pdf_annot
 Annotation* MakeAnnotationWrapper(EngineMupdf* engine, pdf_annot* annot, int pageNo) {
     ReportIf(pageNo < 1);

@@ -506,6 +506,8 @@ class EngineBase {
     // by EngineBase and remain valid for the lifetime of the engine.
     bool HasTextForPage(int pageNo);
     TextExtractionState GetTextExtractionState(int pageNo);
+    // the page's content changed: extract its text again next time
+    void InvalidatePageText(int pageNo);
     void RequestTextExtraction(int pageNo);
     Str GetTextForPage(int pageNo, int* lenOut = nullptr, Rect** coordsOut = nullptr);
     // like GetTextForPage but returns false (and empty text) if the engine

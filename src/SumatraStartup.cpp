@@ -65,6 +65,7 @@
 #include "Tests.h"
 #include "AppUnitTests.h"
 #include "Menu.h"
+#include "ContentEdit.h"
 #include "AppTools.h"
 #include "Installer.h"
 #include "RegistryPreview.h"
@@ -755,6 +756,17 @@ static bool MaybeTranslateAccelerator(MSG& msg) {
         bool isCaretKey = key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN || key == VK_HOME ||
                           key == VK_END || key == VK_PRIOR || key == VK_NEXT;
         if (isCaretKey && SelectTextWithKeyboardActive(FindMainWindowByHwnd(msg.hwnd))) {
+            return false;
+        }
+    }
+
+    // In content edit mode Delete, Enter, F2, the arrows and Ctrl+Z act on the
+    // selected page element (ContentEditOnKeyDown) rather than their usual
+    // commands (go back, scroll, rename file, ...).
+    if (msg.message == WM_KEYDOWN && !IsAltPressed()) {
+        MainWindow* win = FindMainWindowByHwnd(msg.hwnd);
+        bool isFrameOrCanvas = win && (msg.hwnd == win->hwndFrame || msg.hwnd == win->hwndCanvas);
+        if (isFrameOrCanvas && ContentEditWantsKey(win, msg.wParam)) {
             return false;
         }
     }
