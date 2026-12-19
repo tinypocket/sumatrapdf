@@ -983,7 +983,7 @@ bool TopBarWnd::Layout(HDC hdc, Rect* rects) {
             return DpiScale(hwnd, 40);
         }
         if (s.item == TopBarItem::TextButton) {
-            return DpiScale(hwnd, 36);
+            return DpiScale(hwnd, kTopBarPillDy);
         }
         return btn;
     };
@@ -1124,7 +1124,7 @@ bool TopBarWnd::Layout(HDC hdc, Rect* rects) {
         // the tray takes the whole gap up to the right-hand controls: capping
         // it at 340px left most of the bar empty and hid chips behind a scroll
         int trayRight = std::max(x, xRight - DpiScale(hwnd, 8));
-        int pillDy = DpiScale(hwnd, 36);
+        int pillDy = DpiScale(hwnd, kTopBarPillDy);
         savedTrayRect = Rect{x, (rc.dy - pillDy) / 2, std::max(0, trayRight - x), pillDy};
         HFONT pillFont = TopBarFontWeighted(hdc, kFontSizeMeta, kFontWeightStrong);
         int gap = DpiScale(hwnd, 6);
@@ -1164,8 +1164,9 @@ bool TopBarWnd::Layout(HDC hdc, Rect* rects) {
             int dx = labelDx + DpiScale(hwnd, 12 + 4 + 26);
             Rect pill{pillX, savedTrayRect.y, dx, pillDy};
             savedPageRects.Append(pill);
-            savedCloseRects.Append(Rect{pill.x + pill.dx - DpiScale(hwnd, 30), pill.y + DpiScale(hwnd, 5),
-                                        DpiScale(hwnd, 26), DpiScale(hwnd, 26)});
+            savedCloseRects.Append(Rect{pill.x + pill.dx - DpiScale(hwnd, 30),
+                                        pill.y + (pillDy - DpiScale(hwnd, 26)) / 2, DpiScale(hwnd, 26),
+                                        DpiScale(hwnd, 26)});
             pillX += dx + gap;
         }
         if (filesDx > 0) {
@@ -1203,6 +1204,16 @@ static bool GroupHasTrack(int g) {
 
 static void FillTrack(HDC hdc, const Rect& r, int radius, COLORREF col, COLORREF borderCol = kColorUnset) {
     FillRoundRectAA(hdc, r, radius, col, borderCol);
+}
+
+// Everything filled on the bar - group tracks, pills, the round buttons and
+// their hover / active fills - is drawn at one height, so the row reads as a
+// single line of controls. Slots keep their larger touch targets; only what
+// is painted is fitted. square makes the shape as wide as it is tall.
+static Rect FitPill(HWND hwnd, Rect r, bool square) {
+    int dy = std::min(r.dy, DpiScale(hwnd, kTopBarPillDy));
+    int dx = square ? dy : r.dx;
+    return Rect{r.x + (r.dx - dx) / 2, r.y + (r.dy - dy) / 2, dx, dy};
 }
 
 TouchPreviewWnd::TouchPreviewWnd() {
@@ -2290,7 +2301,8 @@ void TopBarWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
             continue;
         }
         int trackPad = DpiScale(hwnd, g == 1 ? 3 : 4);
-        track.Inflate(trackPad, trackPad);
+        track.Inflate(trackPad, 0);
+        track = FitPill(hwnd, track, false);
         int trackRadius = GroupIsRound(g) ? (track.dy / 2) : DpiScale(hwnd, 12);
         FillTrack(hdc, track, trackRadius, groupCol);
     }
@@ -2303,7 +2315,7 @@ void TopBarWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
     COLORREF mutedCol = ThemeWindowDarkerTextColor();
 
     if (!nameRect.IsEmpty()) {
-        int washDy = std::min(nameRect.dy - DpiScale(hwnd, 8), DpiScale(hwnd, 36));
+        int washDy = std::min(nameRect.dy - DpiScale(hwnd, 8), DpiScale(hwnd, kTopBarPillDy));
         Rect wash{nameRect.x, nameRect.y + (nameRect.dy - washDy) / 2, nameRect.dx, washDy};
         COLORREF nameBg = bgCol;
         if (nameHot || (previewPinned && previewWnd && HwndIsVisible(previewWnd->hwnd))) {
@@ -2431,13 +2443,8 @@ void TopBarWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
         washRect.Inflate(-inset, -inset);
         switch (slot.item) {
             case TopBarItem::PageBox: {
-                // 4a: the page readout sits in its own inset box - a lighter
-                // fill with a 1px border - within the darker group track
-                {
-                    Rect box = r;
-                    box.Inflate(0, -DpiScale(hwnd, 2));
-                    FillTrack(hdc, box, DpiScale(hwnd, 10), ThemeWindowControlBackgroundColor(), ThemeEdgeColor());
-                }
+                // the group track is the page readout's only frame: an inset
+                // bordered box inside it read as a box within a box
                 // "1" in the text color, "/ 613" a size down and muted
                 TempStr cur = pageEditing ? str::DupTemp(editText) : CurPageTextTemp(win);
                 TempStr total = TotalPagesTextTemp(win);
@@ -2505,9 +2512,11 @@ void TopBarWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
             }
             case TopBarItem::Preview:
             case TopBarItem::Overflow: {
-                FillTrack(hdc, r, r.dy / 2, groupCol);
+                Rect pill = FitPill(hwnd, r, true);
+                FillTrack(hdc, pill, pill.dy / 2, groupCol);
                 if (emphasis > 0.0f) {
-                    FillTrack(hdc, washRect, washRect.dy / 2, AnimLerpColor(groupCol, emphCol, emphasis));
+                    Rect wash = FitPill(hwnd, washRect, true);
+                    FillTrack(hdc, wash, wash.dy / 2, AnimLerpColor(groupCol, emphCol, emphasis));
                 }
                 int ix = r.x + ((r.dx - iconDy) / 2);
                 int iy = r.y + ((r.dy - iconDy) / 2);
@@ -2525,12 +2534,18 @@ void TopBarWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
                 // a button: the active view mode is tinted, as in the design;
                 // otherwise a hover fill. Circular in round groups (zoom /
                 // settings), rounded-rect in the squared page / nav groups.
-                int btnRadius = GroupIsRound(slot.group) ? (r.dy / 2) : DpiScale(hwnd, 10);
+                // inside a track the fill leaves the track's edge showing
+                int fitInset = GroupHasTrack(slot.group) ? DpiScale(hwnd, 4) : 0;
+                Rect fill = FitPill(hwnd, r, true);
+                fill.Inflate(-fitInset, -fitInset);
+                washRect = FitPill(hwnd, washRect, true);
+                washRect.Inflate(-fitInset, -fitInset);
+                int btnRadius = GroupIsRound(slot.group) ? (fill.dy / 2) : DpiScale(hwnd, 10);
                 bool isActive = isEnabled && IsSlotActive(win, slot);
                 if (isActive) {
                     COLORREF abg, afg;
                     ThemeAccentSurfaceColors(&abg, &afg);
-                    FillTrack(hdc, r, btnRadius, abg);
+                    FillTrack(hdc, fill, btnRadius, abg);
                 } else if (emphasis > 0.0f) {
                     // One step darker than the surface the button sits on - the
                     // same formula the rail uses, so hover feels like one

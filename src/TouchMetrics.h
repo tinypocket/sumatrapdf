@@ -57,6 +57,7 @@
 
 #define kTopBarDy 64      // height of the toolbar row
 #define kTopBarBtnDy 44   // round toolbar button
+#define kTopBarPillDy 40  // painted height of every track, pill and button fill
 #define kTopBarIconDy 24  // icon inside a toolbar button
 #define kZoomLabelDx 60   // "88%", wide enough not to jump while zooming
 #define kTopBarNameDx 280 // document name in the rail direction's bar (4a)
