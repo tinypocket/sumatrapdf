@@ -8661,6 +8661,41 @@ TempStr GetCrashInfoDirTemp() {
     return path::JoinTemp(buildDir, StrL("crashinfo"));
 }
 
+// frame WM_PAINTs that drew the caption, for LogFrameWindowsDiag
+static int gFrameCaptionPaints = 0;
+
+// Everything that sits on the frame, top of the z-order first, so a log from a
+// machine we can't reproduce on shows what covers chrome that never appears
+// (the frame's own caption buttons, painted by its WM_PAINT, are hidden by any
+// child window over them).
+static void LogFrameWindowsDiag(MainWindow* win) {
+    if (!win || !win->hwndFrame) {
+        return;
+    }
+    HWND frame = win->hwndFrame;
+    Rect client = HwndClientRect(frame);
+    Rect cap = win->captionRect;
+    LONG style = GetWindowLongW(frame, GWL_STYLE);
+    logf("frame diag: client %dx%d dpi=%d WS_VISIBLE=%d zoomed=%d touchChrome=%d caption=(%d,%d %dx%d) paints=%d\n",
+         client.dx, client.dy, DpiGet(frame), (style & WS_VISIBLE) ? 1 : 0, IsZoomed(frame) ? 1 : 0,
+         IsTouchChrome(win) ? 1 : 0, cap.x, cap.y, cap.dx, cap.dy, gFrameCaptionPaints);
+    for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
+        ButtonInfo& bi = win->captionBtn[i];
+        if (bi.visible) {
+            logf("  caption button %d at (%d,%d %dx%d)\n", i, bi.rect.x, bi.rect.y, bi.rect.dx, bi.rect.dy);
+        }
+    }
+    for (HWND h = GetWindow(frame, GW_CHILD); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        WCHAR cls[64]{};
+        GetClassNameW(h, cls, dimof(cls));
+        RECT r{};
+        GetWindowRect(h, &r);
+        MapWindowPoints(nullptr, frame, (POINT*)&r, 2);
+        logf("  child 0x%p %s (%d,%d %dx%d) %s\n", h, ToUtf8Temp(cls), (int)r.left, (int)r.top, (int)(r.right - r.left),
+             (int)(r.bottom - r.top), IsWindowVisible(h) ? StrL("visible") : StrL("hidden"));
+    }
+}
+
 static void ShowLogFileSmart() {
     TempStr path = gLogFilePath;
     if (len(path) == 0) {
@@ -9816,6 +9851,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             break;
 
         case CmdShowLog:
+            LogFrameWindowsDiag(win);
             ShowLogFileSmart();
             break;
 
@@ -12403,6 +12439,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
             LogRedraw("WM_PAINT", hwnd, &ps.rcPaint);
+            gFrameCaptionPaints++;
 
             Rect cr = win->captionRect;
             // span the full client width so the right frame-border column is painted

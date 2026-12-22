@@ -916,6 +916,18 @@ struct TabsCtrl : Wnd {
     bool tabWidthFrozen = false;
     int frozenTabDx = 0;
 
+    // the strip pans sideways when its tabs don't fit (narrow window): every
+    // rect is laid out shifted by scrollX, which runs 0..scrollMaxX
+    int scrollX = 0;
+    int scrollMaxX = 0;
+    // a finger press on an overflowing strip: dragging pans it, a tap selects
+    bool touchPanPending = false;
+    bool touchPanning = false;
+    int panStartX = 0;
+    int panStartScrollX = 0;
+    // the selected tab LayoutTabs last scrolled into view
+    int scrolledToSelected = -1;
+
     ClosedHandler onTabClosed;
     SelectionChangingHandler onSelectionChanging;
     SelectionChangedHandler onSelectionChanged;
@@ -979,6 +991,8 @@ struct TabsCtrl : Wnd {
     HWND GetToolTipsHwnd();
 
     void LayoutTabs();
+    void ScrollTabIntoView(int idx);
+    void ScrollBy(int dx);
     void ScheduleRepaint();
     TabsCtrl::MouseState TabStateFromMousePosition(const Point& p);
     void Paint(HDC hdc, const Rect& rc);

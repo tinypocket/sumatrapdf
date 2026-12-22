@@ -278,6 +278,38 @@ void TabsCtrl::LayoutTabs() {
         addButtonRect = {};
         menuButtonRect = {};
     }
+
+    // Tabs keep a minimum width, so in a narrow window they run past the end of
+    // the strip. Pan the whole strip (switcher, tabs, + and "...") by scrollX
+    // then, so every tab can be brought into view.
+    int contentDx;
+    if (isRtl) {
+        contentDx = rect.dx - (inTitleBar ? menuButtonRect.x : x);
+    } else {
+        contentDx = inTitleBar ? menuButtonRect.x + menuButtonRect.dx : x;
+    }
+    scrollMaxX = std::max(0, contentDx - rect.dx);
+    scrollX = std::clamp(scrollX, 0, scrollMaxX);
+    int shift = isRtl ? scrollX : -scrollX;
+    if (shift != 0) {
+        previewButtonRect.x += shift;
+        addButtonRect.x += shift;
+        menuButtonRect.x += shift;
+        for (int i = 0; i < nTabs; i++) {
+            TabInfo* ti = tabs[i];
+            if (ti->isHidden) {
+                continue;
+            }
+            ti->r.x += shift;
+            ti->rClose.x += shift;
+            ti->rCloseHit.x += shift;
+            ti->titlePos.x += shift;
+            if (withToolTips) {
+                tools[i].r = ti->r;
+            }
+        }
+    }
+
     if (withToolTips) {
         HWND ttHwnd = GetToolTipsHwnd();
         TooltipRemoveAll(ttHwnd);
@@ -312,6 +344,14 @@ void TabsCtrl::LayoutTabs() {
             ShowWindow(spinner, SW_HIDE);
         }
         spinner = FindWindowExW(hwnd, spinner, L"msctls_updown32", nullptr);
+    }
+
+    // a newly selected tab (e.g. one just opened at the end of an overflowing
+    // strip) is brought into view once its rect is known
+    int sel = GetSelected();
+    if (sel != scrolledToSelected) {
+        scrolledToSelected = sel;
+        ScrollTabIntoView(sel);
     }
 }
 
@@ -931,6 +971,40 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         //  logfa("msg; %s, tabUnderMouse: %d, overClose: %d\n", msgName, tabUnderMouse, (int)overClose);
     }
 
+    // a finger on an overflowing strip (see WM_LBUTTONDOWN): sliding it pans
+    // the tabs, a tap without sliding selects the tab under it
+    if (touchPanPending) {
+        if (msg == WM_CAPTURECHANGED) {
+            touchPanPending = false;
+            touchPanning = false;
+        } else if (msg == WM_MOUSEMOVE) {
+            int dx = mousePos.x - panStartX;
+            if (!touchPanning && abs(dx) > GetSystemMetrics(SM_CXDRAG)) {
+                touchPanning = true;
+            }
+            if (touchPanning) {
+                // the content follows the finger
+                int target = panStartScrollX + (IsTabsRtl(hwnd) ? dx : -dx);
+                ScrollBy(target - scrollX);
+            }
+            return 0;
+        } else if (msg == WM_LBUTTONUP) {
+            bool wasPanning = touchPanning;
+            touchPanPending = false;
+            touchPanning = false;
+            ReleaseCapture();
+            if (wasPanning || tabUnderMouse < 0 || tabUnderMouse == GetSelected()) {
+                return 0;
+            }
+            if (!TriggerSelectionChanging(this)) {
+                SetSelected(tabUnderMouse);
+                TriggerSelectionChanged(this);
+                HwndRepaintNow(hwnd);
+            }
+            return 0;
+        }
+    }
+
     if (draggingTab && msg == WM_MOUSEMOVE) {
         Point p = HwndMapWindowPoint(hwnd, nullptr, mousePos);
         // logfa("%s moving to: %d %d\n", WinMsgNameTemp(msg), p.x, p.y);
@@ -1072,6 +1146,17 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 tabBeingClosed = tabUnderMouse;
                 return 0;
             }
+            // With a finger, dragging a tab that doesn't fit would only move it
+            // around; panning to the hidden tabs is what's wanted. Hold off the
+            // selection until we know whether this is a tap or a slide.
+            if (scrollMaxX > 0 && MouseMsgIsFromTouch()) {
+                touchPanPending = true;
+                touchPanning = false;
+                panStartX = mousePos.x;
+                panStartScrollX = scrollX;
+                SetCapture(hwnd);
+                return 0;
+            }
             if (tabUnderMouse < 0) {
                 return 0;
             }
@@ -1169,6 +1254,20 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TriggerTabDragged(this, selectedTab, dstIdx);
             UpdateAfterDrag(this, selectedTab, dstIdx);
             HwndScheduleRepaint(hwnd);
+            return 0;
+        }
+
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL: {
+            // the wheel pans a strip whose tabs don't fit
+            if (scrollMaxX <= 0) {
+                break;
+            }
+            int delta = GET_WHEEL_DELTA_WPARAM(wp);
+            // wheel down and tilt right go toward the end of the tabs
+            int dir = (msg == WM_MOUSEWHEEL) ? -delta : delta;
+            int step = std::max(tabSize.dx / 2, DpiScale(hwnd, 40));
+            ScrollBy(MulDiv(dir, step, WHEEL_DELTA));
             return 0;
         }
 
@@ -1403,8 +1502,41 @@ int TabsCtrl::SetSelected(int idx) {
     SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
     int prevSelectedIdx = TabCtrl_SetCurSel(hwnd, idx);
     SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
+    ScrollTabIntoView(idx);
     HwndRepaintNow(hwnd);
     return prevSelectedIdx;
+}
+
+// pan the strip by dx pixels of content (positive: toward the end of the tabs)
+void TabsCtrl::ScrollBy(int dx) {
+    int newScrollX = std::clamp(scrollX + dx, 0, scrollMaxX);
+    if (newScrollX == scrollX) {
+        return;
+    }
+    scrollX = newScrollX;
+    LayoutTabs();
+    HwndScheduleRepaint(hwnd);
+}
+
+// when the strip overflows, pan it so tab idx is fully visible
+void TabsCtrl::ScrollTabIntoView(int idx) {
+    if (scrollMaxX <= 0 || idx < 0 || idx >= len(tabs) || tabs[idx]->isHidden) {
+        return;
+    }
+    Rect r = tabs[idx]->r;
+    int clientDx = HwndClientRect(hwnd).dx;
+    // how far the tab has to move on screen to be fully inside the strip
+    int move = 0;
+    if (r.x < 0) {
+        move = -r.x;
+    } else if (r.x + r.dx > clientDx) {
+        move = clientDx - (r.x + r.dx);
+    }
+    if (move == 0) {
+        return;
+    }
+    // LTR content moves left as scrollX grows, RTL content moves right
+    ScrollBy(IsTabsRtl(hwnd) ? move : -move);
 }
 
 void TabsCtrl::SetHighlighted(int idx) {
