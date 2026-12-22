@@ -364,15 +364,23 @@ static void AnalyzePage(fz_context* ctx, pdf_document* doc, int pageNo, CadPageS
     }
 }
 
+// Strokes on the sampled pages needed for page content to override a
+// blacklisted producer. Text documents with table rules have hundreds; the CAD
+// sheets this is for have tens of thousands.
+constexpr int kBlacklistOverrideStrokes = 2000;
+
 // Score page content: CAD drawings are dominated by thin, gray, unfilled
 // strokes with little text, often on large pages with OCG layers.
 static int ScoreHeuristic(fz_context* ctx, pdf_document* doc, int pageCount, float maxPageSide, bool* rasterDominantOut,
-                          bool* hairlineVectorOut) {
+                          bool* hairlineVectorOut, int* strokesOut) {
     CadPageStats stats;
     stats.pageArea = maxPageSide * maxPageSide;
     int pages = pageCount > 2 ? 2 : pageCount;
     for (int i = 0; i < pages; i++) {
         AnalyzePage(ctx, doc, i, &stats);
+    }
+    if (strokesOut) {
+        *strokesOut = stats.strokes;
     }
 
     int score = 0;
@@ -475,8 +483,13 @@ CadDetectResult DetectCadPdf(fz_context* ctx, pdf_document* doc) {
 
     bool strongMetadata = false;
     int metadataScore = ScoreMetadata(ctx, doc, &strongMetadata);
-    if (metadataScore <= -100) {
-        return res;
+    // A blacklisted producer (Word, LaTeX, iText, ...) is strong evidence of a
+    // text document, but not proof: CAD sheets are often merged or stamped with
+    // a PDF library such as iText afterwards. Only page content made almost
+    // entirely of hairline strokes can outvote it (see kBlacklistOverrideStrokes).
+    bool blacklisted = metadataScore <= -100;
+    if (blacklisted) {
+        metadataScore = 0;
     }
     if (strongMetadata) {
         res.enable = true;
@@ -510,12 +523,23 @@ CadDetectResult DetectCadPdf(fz_context* ctx, pdf_document* doc) {
     bool rasterDominant = false;
     bool hairlineVector = false;
     int heuristicScore = 0;
+    int strokes = 0;
     fz_var(heuristicScore);
+    fz_var(strokes);
     fz_try(ctx) {
-        heuristicScore = ScoreHeuristic(ctx, doc, pageCount, maxPageSide, &rasterDominant, &hairlineVector);
+        heuristicScore = ScoreHeuristic(ctx, doc, pageCount, maxPageSide, &rasterDominant, &hairlineVector, &strokes);
     }
     fz_catch(ctx) {
         fz_report_error(ctx);
+    }
+    if (blacklisted) {
+        res.score = heuristicScore;
+        if (hairlineVector && strokes >= kBlacklistOverrideStrokes && heuristicScore >= 80) {
+            res.enable = true;
+            res.reason = CadEnhanceReason::Heuristic;
+            res.hairlineVector = true;
+        }
+        return res;
     }
     res.score = heuristicScore + metadataScore;
     res.rasterDominant = rasterDominant;

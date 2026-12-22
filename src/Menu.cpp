@@ -1901,6 +1901,10 @@ void OnAboutContextMenu(MainWindow* win, int x, int y) {
     if (!inLibrary) {
         MenuRemove(popup, CmdShowInLibraryFolder);
     }
+    // another copy only makes sense next to one that is already open
+    if (!FindTabByFile(path)) {
+        MenuRemove(popup, CmdOpenSelectedDocumentNewCopy);
+    }
     if (fs) {
         MenuSetChecked(popup, CmdPinSelectedDocument, fs->isPinned);
         MenuSetChecked(popup, CmdReadingLaterSelectedDocument, fs->isReadingLater);

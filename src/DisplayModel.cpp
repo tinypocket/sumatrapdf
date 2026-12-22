@@ -397,7 +397,12 @@ static void CollectTextLines(EngineBase* engine, int pageNo, Vec<TextLine>& out)
         int c = byteIdx < text.len ? Utf8CodepointNext(text, byteIdx) : 0;
         Rect r = coords[i];
         if (r.dy <= 0 || r.dx <= 0) {
-            continue; // spaces and newlines carry an empty box
+            continue; // spaces and newlines usually carry an empty box
+        }
+        // but not always: some documents set stray spaces in a tiny font below
+        // the footer, which then became the page's "last line"
+        if (c > 0 && c < 0x10000 && iswspace((wint_t)c)) {
+            continue;
         }
         float top = (float)r.y;
         float bottom = (float)(r.y + r.dy);
@@ -420,14 +425,34 @@ static void CollectTextLines(EngineBase* engine, int pageNo, Vec<TextLine>& out)
         }
         AddToLineKey(*into, c);
     }
-    for (TextLine& line : out) {
-        FinishLineKey(line);
-    }
     // sorted top-down, so the first and last entries are the candidate bands
     VecSort(out, [](const TextLine* a, const TextLine* b) -> int {
         float d = a->top - b->top;
         return d < 0 ? -1 : (d > 0 ? 1 : 0);
     });
+    // A line only grows after it was created, so two lines that end up
+    // overlapping are never joined above: a footer with a short line beside a
+    // taller one (a URL next to a two-line copyright notice) came out as two
+    // overlapping lines, the "gap" before the last one was negative, and the
+    // footer was never found. Join them now.
+    int n = 0;
+    for (int i = 0; i < len(out); i++) {
+        if (n > 0 && out[i].top < out[n - 1].bottom) {
+            TextLine& into = out[n - 1];
+            into.bottom = std::max(into.bottom, out[i].bottom);
+            into.hash = (into.hash * 16777619u) ^ out[i].hash;
+            into.nLetters += out[i].nLetters;
+            into.hasDigit = into.hasDigit || out[i].hasDigit;
+            continue;
+        }
+        out[n++] = out[i];
+    }
+    if (n < len(out)) {
+        out.RemoveAt(n, len(out) - n);
+    }
+    for (TextLine& line : out) {
+        FinishLineKey(line);
+    }
 }
 
 // A candidate band has to be separated from the body by a gap noticeably larger
@@ -636,6 +661,8 @@ struct RepeatedLine {
     float top = 0.0f;
 };
 
+constexpr int kMaxRepeatedEdgeLines = 3;
+
 // `lines` holds every page's lines back to back; page i's run from
 // starts[i] to starts[i + 1]
 static void FindRepeatedEdgeLines(const Vec<TextLine>& lines, const Vec<int>& starts, bool atBottom,
@@ -654,20 +681,26 @@ static void FindRepeatedEdgeLines(const Vec<TextLine>& lines, const Vec<int>& st
             continue;
         }
         nPagesWithText++;
-        const TextLine& l = atBottom ? lines[e - 1] : lines[b];
-        if (l.key == 0) {
-            continue;
-        }
-        bool found = false;
-        for (Cand& c : cands) {
-            if (c.key == l.key && fabsf(c.top - l.top) <= 3.0f) {
-                c.count++;
-                found = true;
-                break;
+        // a footer can be more than one line (a URL above a copyright
+        // notice), so the few lines nearest the edge are all candidates;
+        // ComputePageBody only strips them from the edge inwards
+        int nEdge = std::min(kMaxRepeatedEdgeLines, e - b - 1);
+        for (int k = 0; k < nEdge; k++) {
+            const TextLine& l = atBottom ? lines[e - 1 - k] : lines[b + k];
+            if (l.key == 0) {
+                continue;
             }
-        }
-        if (!found) {
-            cands.Append({l.key, l.top, 1});
+            bool found = false;
+            for (Cand& c : cands) {
+                if (c.key == l.key && fabsf(c.top - l.top) <= 3.0f) {
+                    c.count++;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                cands.Append({l.key, l.top, 1});
+            }
         }
     }
     int minPages = std::max(2, (nPagesWithText + 3) / 4);
@@ -726,14 +759,18 @@ static bool ComputePageBody(EngineBase* engine, int pageNo, const Vec<TextLine>&
         last = i;
     }
     // the lines repeated word for word at the top / bottom of many pages
-    if (!out->hasHeader && first == 0 && IsRepeatedLine(lines[0], repeatedTop)) {
-        out->hasHeader = true;
-        first++;
+    if (!out->hasHeader && first == 0) {
+        while (first < kMaxRepeatedEdgeLines && first < last && IsRepeatedLine(lines[first], repeatedTop)) {
+            out->hasHeader = true;
+            first++;
+        }
     }
     int n = len(lines);
-    if (!out->hasFooter && last == n - 1 && last > first && IsRepeatedLine(lines[last], repeatedBottom)) {
-        out->hasFooter = true;
-        last--;
+    if (!out->hasFooter && last == n - 1) {
+        while (n - 1 - last < kMaxRepeatedEdgeLines && last > first && IsRepeatedLine(lines[last], repeatedBottom)) {
+            out->hasFooter = true;
+            last--;
+        }
     }
     // this page's own lone edge lines, where the document-wide bands did not
     // account for them (or the document has none)
@@ -922,7 +959,9 @@ struct SmartMarginProgress {
 // stale or foreign file simply misses and the scan runs as before. The ⋯ menu's
 // "Rescan margins" deletes the entry (ForgetSmartMarginCache).
 constexpr u32 kSmartCacheMagic = 0x314d5343; // "CSM1"
-constexpr u32 kSmartCacheVersion = 1;
+// 2: overlapping text lines are joined and stray spaces ignored, which finds
+// footers version 1 missed
+constexpr u32 kSmartCacheVersion = 2;
 
 struct SmartMarginCacheHeader {
     u32 magic;
@@ -1177,7 +1216,14 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
             PostSmartMarginProgress(s, s->nPages + pageNo, total);
         }
     }
-    logf("smart margins: scanned %d pages in %.0f ms\n", s->nPages, TimeSinceInMs(timer));
+    int nHeaders = 0;
+    int nFooters = 0;
+    for (const DisplayModel::PageBodyCache& e : s->results) {
+        nHeaders += e.hasHeader ? 1 : 0;
+        nFooters += e.hasFooter ? 1 : 0;
+    }
+    logf("smart margins: scanned %d pages in %.0f ms, %d with a header, %d with a footer\n", s->nPages,
+         TimeSinceInMs(timer), nHeaders, nFooters);
     SaveSmartMarginCache(s);
     uitask::Post(MkFunc0<SmartMarginScan>(SmartMarginScanFinishedUi, s), "SmartMarginScanFinished");
 }
