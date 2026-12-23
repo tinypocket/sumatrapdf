@@ -216,6 +216,11 @@ struct WebviewWnd : Wnd {
     // empty page a site sent back after a sign-in - otherwise showed whatever
     // was on screen behind the control: the Library, in the in-app browser.
     bool opaqueBackground = false;
+    // whether the control may show itself once WebView2 has finished creating
+    // it (which happens asynchronously, possibly long after Create). An owner
+    // that keeps the control hidden until asked (e.g. restored browser tabs)
+    // sets this to false, or the late-arriving control pops up over the window.
+    bool showWhenReady = true;
     // with opaqueBackground, the color instead of white (the in-app browser's
     // night light); change it with SetBackgroundColor
     COLORREF backgroundColor = kColorUnset;

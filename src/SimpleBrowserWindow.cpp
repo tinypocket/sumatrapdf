@@ -4657,6 +4657,11 @@ static WebviewWnd* TbCreateWebView(TbTab* t) {
     wv->enableAutofill = true;
     wv->enableBrowserChrome = true;
     wv->opaqueBackground = true;
+    // stays hidden until TbSetChildrenVisible puts it on screen: browser tabs
+    // restored at startup finish creating after the frame is up, and showed
+    // themselves full-size under the document view, covering the caption
+    // buttons and every other part the frame paints itself
+    wv->showWhenReady = false;
     wv->events.ctx = t;
     wv->events.navigationStarting = TbNavigationStarting;
     wv->events.navigationCompleted = TbNavigationCompleted;
@@ -4914,6 +4919,7 @@ static void TbSetChildrenVisible(TouchBrowser* tb, bool show) {
             if (isVisible != (pass == 0)) {
                 continue;
             }
+            wv->showWhenReady = isVisible;
             wv->SetIsVisible(isVisible);
             wv->SetControllerVisible(isVisible);
             if (wv->hwnd) {

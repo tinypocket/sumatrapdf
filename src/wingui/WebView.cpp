@@ -1467,7 +1467,7 @@ void WebviewWnd::OnControllerReady(ICoreWebView2Controller* controller) {
     initStarted = true;
     FlushPendingOps();
 
-    bool wantVisible = ShouldWebviewBeVisible(hwnd);
+    bool wantVisible = showWhenReady && ShouldWebviewBeVisible(hwnd);
     if (wantVisible) {
         ::ShowWindow(hwnd, SW_SHOW);
     }
