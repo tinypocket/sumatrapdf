@@ -934,6 +934,57 @@ static bool MouseMsgIsFromTouch() {
     return (GetMessageExtraInfo() & 0xffffff80) == 0xff515700;
 }
 
+// not in every SDK the code builds with
+constexpr UINT WM_TOUCHHOLD_POINTERUPDATE = 0x0245;
+constexpr UINT WM_TOUCHHOLD_POINTERDOWN = 0x0246;
+constexpr UINT WM_TOUCHHOLD_POINTERUP = 0x0247;
+constexpr UINT_PTR kTouchHoldTimerId = 32;
+
+// whether the finger stayed put for kTouchHoldToDragMs before it started to
+// slide. Without pointer messages (none seen) it counts as a quick slide.
+static bool TouchWasHeld(TabsCtrl* tabs) {
+    if (tabs->touchDownTick == 0) {
+        return false;
+    }
+    u64 movedAt = tabs->touchMoved ? tabs->touchMoveTick : GetTickCount64();
+    return movedAt - tabs->touchDownTick >= (u64)kTouchHoldToDragMs;
+}
+
+// Turns a held finger's press (touchPanPending) into the mouse's tab drag:
+// the tab it went down on is selected and becomes the one being dragged.
+static bool StartTouchTabDrag(TabsCtrl* tabs) {
+    HWND hwnd = tabs->hwnd;
+    int idx = tabs->TabStateFromMousePosition({tabs->panStartX, tabs->panStartY}).tabIdx;
+    TabInfo* ti = tabs->GetTab(idx);
+    if (!ti || ti->isPinned) {
+        return false;
+    }
+    // where on the tab the finger is, taken before selecting can scroll it
+    Point grab{tabs->panStartX - ti->r.x, tabs->panStartY - ti->r.y};
+    tabs->touchPanPending = false;
+    tabs->touchPanning = false;
+    if (idx != tabs->GetSelected()) {
+        if (TriggerSelectionChanging(tabs)) {
+            ReleaseCapture();
+            return true;
+        }
+        tabs->SetSelected(idx);
+        TriggerSelectionChanged(tabs);
+        // can pump messages, which can close tabs
+        if (!tabs->GetTab(idx)) {
+            ReleaseCapture();
+            return true;
+        }
+        HwndRepaintNow(hwnd);
+    }
+    tabs->tabHighlighted = idx;
+    tabs->grabLocation = grab;
+    if (GetCapture() != hwnd) {
+        SetCapture(hwnd);
+    }
+    return true;
+}
+
 LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Point mousePos = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     if (WM_MOUSELEAVE == msg) {
@@ -971,23 +1022,54 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         //  logfa("msg; %s, tabUnderMouse: %d, overClose: %d\n", msgName, tabUnderMouse, (int)overClose);
     }
 
-    // a finger on an overflowing strip (see WM_LBUTTONDOWN): sliding it pans
-    // the tabs, a tap without sliding selects the tab under it
+    // The finger's contact, seen before the system turns it into mouse
+    // messages (which it does whatever we do with these, as they go on to
+    // DefWindowProc). Only used to time how long the finger was held still.
+    if (msg == WM_TOUCHHOLD_POINTERDOWN) {
+        touchDown = true;
+        touchMoved = false;
+        touchDownTick = GetTickCount64();
+        touchMoveTick = 0;
+        touchDownPos = HwndScreenToClient(hwnd, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        SetTimer(hwnd, kTouchHoldTimerId, kTouchHoldToDragMs, nullptr);
+    } else if (msg == WM_TOUCHHOLD_POINTERUPDATE && touchDown && !touchMoved) {
+        Point p = HwndScreenToClient(hwnd, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (abs(p.x - touchDownPos.x) > GetSystemMetrics(SM_CXDRAG) ||
+            abs(p.y - touchDownPos.y) > GetSystemMetrics(SM_CYDRAG)) {
+            touchMoved = true;
+            touchMoveTick = GetTickCount64();
+            KillTimer(hwnd, kTouchHoldTimerId);
+        }
+    } else if (msg == WM_TOUCHHOLD_POINTERUP) {
+        touchDown = false;
+        KillTimer(hwnd, kTouchHoldTimerId);
+    }
+
+    // a finger on the strip (see WM_LBUTTONDOWN): sliding it pans the tabs, a
+    // tap without sliding selects the tab under it, and holding it still first
+    // picks the tab up so the slide moves it instead
     if (touchPanPending) {
         if (msg == WM_CAPTURECHANGED) {
             touchPanPending = false;
             touchPanning = false;
         } else if (msg == WM_MOUSEMOVE) {
             int dx = mousePos.x - panStartX;
-            if (!touchPanning && abs(dx) > GetSystemMetrics(SM_CXDRAG)) {
-                touchPanning = true;
+            int dy = mousePos.y - panStartY;
+            if (!touchPanning && (abs(dx) > GetSystemMetrics(SM_CXDRAG) || abs(dy) > GetSystemMetrics(SM_CYDRAG))) {
+                if (TouchWasHeld(this) && StartTouchTabDrag(this)) {
+                    // now an ordinary tab drag: handled below like the mouse's
+                } else {
+                    touchPanning = true;
+                }
             }
-            if (touchPanning) {
-                // the content follows the finger
-                int target = panStartScrollX + (IsTabsRtl(hwnd) ? dx : -dx);
-                ScrollBy(target - scrollX);
+            if (touchPanPending) {
+                if (touchPanning) {
+                    // the content follows the finger
+                    int target = panStartScrollX + (IsTabsRtl(hwnd) ? dx : -dx);
+                    ScrollBy(target - scrollX);
+                }
+                return 0;
             }
-            return 0;
         } else if (msg == WM_LBUTTONUP) {
             bool wasPanning = touchPanning;
             touchPanPending = false;
@@ -1053,6 +1135,22 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kTabHoverTimerId) {
                 HwndScheduleRepaint(hwnd);
                 UpdateTabHoverTimer(this);
+                return 0;
+            }
+            if (wp == kTouchHoldTimerId) {
+                // the finger has been held still long enough to pick the tab
+                // up: select it now, so it shows before the finger moves
+                KillTimer(hwnd, kTouchHoldTimerId);
+                if (!touchDown || touchMoved || touchPanning || draggingTab) {
+                    return 0;
+                }
+                int idx = TabStateFromMousePosition(touchDownPos).tabIdx;
+                TabInfo* ti = GetTab(idx);
+                if (ti && !ti->isPinned && idx != GetSelected() && !TriggerSelectionChanging(this)) {
+                    SetSelected(idx);
+                    TriggerSelectionChanged(this);
+                    HwndRepaintNow(hwnd);
+                }
                 return 0;
             }
             break;
@@ -1146,13 +1244,18 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 tabBeingClosed = tabUnderMouse;
                 return 0;
             }
-            // With a finger, dragging a tab that doesn't fit would only move it
-            // around; panning to the hidden tabs is what's wanted. Hold off the
-            // selection until we know whether this is a tap or a slide.
-            if (scrollMaxX > 0 && MouseMsgIsFromTouch()) {
+            // With a finger, a quick slide pans the strip (to tabs that don't
+            // fit) and only a press held still first moves the tab, so the two
+            // can't be confused. Hold off the selection until we know which,
+            // or whether it is a tap.
+            if (MouseMsgIsFromTouch()) {
                 touchPanPending = true;
                 touchPanning = false;
-                panStartX = mousePos.x;
+                // the button-down can come only once the finger has moved:
+                // start from where it touched down
+                Point start = touchDown ? touchDownPos : mousePos;
+                panStartX = start.x;
+                panStartY = start.y;
                 panStartScrollX = scrollX;
                 SetCapture(hwnd);
                 return 0;

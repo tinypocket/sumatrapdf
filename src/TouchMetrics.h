@@ -75,6 +75,9 @@
 #define kTitleBarBtnDx 46
 #define kTitleBarPadX 4
 #define kTouchMenuBarDy 32
+// A finger on the tab strip or the preview cards: sliding it straight away
+// scrolls them; holding it still this long first picks the item up to move it.
+#define kTouchHoldToDragMs 400
 
 // --- tabs, drawn as pills in the top bar ------------------------------------
 

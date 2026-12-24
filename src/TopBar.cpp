@@ -96,6 +96,17 @@ struct TouchPreviewWnd : Wnd {
     int dragDx = 0;
     // the touch contact driving the press, 0 for the mouse
     UINT32 pointerId = 0;
+    // A narrow window can't show every card: the strip then scrolls sideways.
+    // Card rects are in strip coordinates; on screen they sit scrollX further
+    // left. A finger sliding straight away scrolls (panning); held still for
+    // kTouchHoldToDragMs first (held), it picks the card up to move it.
+    int scrollX = 0;
+    int scrollMaxX = 0;
+    bool panning = false;
+    bool held = false;
+    int panStartScrollX = 0;
+    u64 pressTick = 0;
+    void ScrollTo(int x);
 };
 
 struct TouchBookmarkConfirmWnd : Wnd {
@@ -1456,12 +1467,23 @@ void TouchPreviewWnd::Show(HWND anchorHwnd, Rect anchorRect) {
         int docLeft = HwndMapWindowPoint(owner->win->hwndCanvas, nullptr, {0, 0}).x;
         x = std::max(x, docLeft);
     }
-    if (x + dx > work.x + work.dx) {
-        x = work.x + work.dx - dx;
+    // x is where the strip's start wants to be; on a narrow screen (or with
+    // the tabs panned) part of it is off to a side. The window covers what
+    // fits and the rest scrolls, starting scrolled so that the cards still
+    // sit under their tabs.
+    int contentDx = dx;
+    dx = std::min(contentDx, work.dx);
+    int hiX = work.x + work.dx - dx;
+    int loX = work.x;
+    if (haveTabAligned) {
+        // tabs panned out of the strip's left end: start at its visible edge
+        loX = std::max(loX, HwndMapWindowPoint(layoutTabsHwnd, nullptr, {0, 0}).x - pad);
     }
-    if (x < work.x) {
-        x = work.x;
-    }
+    loX = std::min(loX, hiX);
+    int winX = std::clamp(x, loX, hiX);
+    scrollMaxX = contentDx - dx;
+    scrollX = std::clamp(winX - x, 0, scrollMaxX);
+    x = winX;
     if (!anchoredLow && y + dy > work.y + work.dy) {
         y = anchor.y - dy - DpiScale(hwnd, 4);
     }
@@ -1559,14 +1581,14 @@ void TouchPreviewWnd::OnPaint(HDC hdc, PAINTSTRUCT* ps) {
     HdcFillRect(target, bmp ? rc : ToRect(ps->rcPaint), ThemeHotBackgroundColor());
     SetBkMode(target, TRANSPARENT);
     for (int i = 0; i < len(cards); i++) {
-        if (dragging && i == pressCard) {
+        if ((dragging || held) && i == pressCard) {
             continue;
         }
-        DrawCard(target, cards[i], DrawOffset(i), false);
+        DrawCard(target, cards[i], DrawOffset(i) - scrollX, false);
     }
-    if (dragging && cards.isValidIndex(pressCard)) {
+    if ((dragging || held) && cards.isValidIndex(pressCard)) {
         // drawn last: it passes over the cards it is dragged across
-        DrawCard(target, cards[pressCard], DrawOffset(pressCard), true);
+        DrawCard(target, cards[pressCard], DrawOffset(pressCard) - scrollX, true);
     }
     if (bmp) {
         Rect clip = ToRect(ps->rcPaint);
@@ -1581,6 +1603,7 @@ void TouchPreviewWnd::OnPaint(HDC hdc, PAINTSTRUCT* ps) {
 
 // a tap: open the document, or close it with its X
 void TouchPreviewWnd::Tap(Point pt) {
+    pt.x += scrollX;
     for (const PreviewCard& card : cards) {
         bool hitClose = card.closeRect.Contains(pt);
         bool hitCard = card.rect.Contains(pt);
@@ -1613,14 +1636,32 @@ void TouchPreviewWnd::Tap(Point pt) {
     }
 }
 
+constexpr UINT_PTR kPreviewHoldTimerId = 41;
+
+// pt is in window coordinates, like every point the press gets
 void TouchPreviewWnd::PressStart(Point pt) {
     PressCancel();
+    pressPt = pt;
+    pressTick = GetTickCount64();
+    panStartScrollX = scrollX;
+    Point inStrip{pt.x + scrollX, pt.y};
     for (int i = 0; i < len(cards); i++) {
-        if (cards[i].rect.Contains(pt) && !cards[i].closeRect.Contains(pt)) {
+        if (cards[i].rect.Contains(inStrip) && !cards[i].closeRect.Contains(inStrip)) {
             pressCard = i;
-            pressPt = pt;
-            return;
+            break;
         }
+    }
+    if (pointerId != 0 && pressCard >= 0) {
+        // outline the card once it has been held long enough to pick up
+        SetTimer(hwnd, kPreviewHoldTimerId, kTouchHoldToDragMs, nullptr);
+    }
+}
+
+void TouchPreviewWnd::ScrollTo(int x) {
+    x = std::clamp(x, 0, std::max(0, scrollMaxX));
+    if (x != scrollX) {
+        scrollX = x;
+        HwndInvalidate(hwnd, false);
     }
 }
 
@@ -1646,22 +1687,47 @@ void TouchPreviewWnd::DragRange(int& lo, int& hi) const {
 }
 
 void TouchPreviewWnd::PressMove(Point pt) {
-    if (!cards.isValidIndex(pressCard)) {
+    if (pressTick == 0) {
         return;
     }
-    int lo, hi;
+    if (panning) {
+        // the cards follow the finger
+        ScrollTo(panStartScrollX - (pt.x - pressPt.x));
+        return;
+    }
+    int lo = -1, hi = -1;
     DragRange(lo, hi);
-    if (lo == hi) {
-        return;
-    }
-    int dx = pt.x - pressPt.x;
+    bool canDrag = cards.isValidIndex(pressCard) && lo != hi;
     if (!dragging) {
         // past a finger's wobble, so a tap stays a tap
-        if (abs(dx) < DpiScale(hwnd, 12)) {
+        if (abs(pt.x - pressPt.x) < DpiScale(hwnd, 12)) {
             return;
         }
+        // A finger that slid off straight away scrolls the strip, so a swipe
+        // can't pick a card up by accident; one held still first moves the
+        // card. The mouse drags a card at once (its wheel scrolls), and
+        // pressed between cards it scrolls too.
+        bool touch = pointerId != 0;
+        bool heldLongEnough = held || (GetTickCount64() - pressTick >= (u64)kTouchHoldToDragMs);
+        if (!canDrag || (touch && !heldLongEnough)) {
+            KillTimer(hwnd, kPreviewHoldTimerId);
+            panning = true;
+            ScrollTo(panStartScrollX - (pt.x - pressPt.x));
+            return;
+        }
+        KillTimer(hwnd, kPreviewHoldTimerId);
         dragging = true;
     }
+    // near an edge of a strip that scrolls, the strip runs on under the card
+    int edge = DpiScale(hwnd, 48);
+    int clientDx = HwndClientRect(hwnd).dx;
+    if (pt.x < edge) {
+        ScrollTo(scrollX - DpiScale(hwnd, 10));
+    } else if (pt.x > clientDx - edge) {
+        ScrollTo(scrollX + DpiScale(hwnd, 10));
+    }
+    // how far the finger has moved along the strip, scrolling included
+    int dx = (pt.x + scrollX) - (pressPt.x + panStartScrollX);
     // the card stays within the run of cards it can move among
     Rect r = cards[pressCard].rect;
     dragDx = std::clamp(dx, cards[lo].rect.x - r.x, cards[hi].rect.x - r.x);
@@ -1784,10 +1850,16 @@ void TouchPreviewWnd::PressEnd() {
 }
 
 void TouchPreviewWnd::PressCancel() {
-    bool wasDrag = dragging;
+    bool wasDrag = dragging || held;
     pressCard = -1;
     dragging = false;
     dragDx = 0;
+    panning = false;
+    held = false;
+    pressTick = 0;
+    if (hwnd) {
+        KillTimer(hwnd, kPreviewHoldTimerId);
+    }
     if (wasDrag && hwnd) {
         HwndInvalidate(hwnd, false);
     }
@@ -1833,7 +1905,7 @@ LRESULT TouchPreviewWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     }
     if (msg == WM_LBUTTONUP) {
         Point pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        bool wasDrag = dragging;
+        bool wasDrag = dragging || panning;
         // before letting go of the capture, whose loss cancels the drag
         PressEnd();
         if (GetCapture() == hwnd) {
@@ -1866,7 +1938,7 @@ LRESULT TouchPreviewWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     }
     if (msg == WM_POINTERUP && pointerId != 0 && LOWORD(wparam) == pointerId) {
         Point pt = HwndScreenToClient(hwnd, Point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
-        bool wasDrag = dragging;
+        bool wasDrag = dragging || panning;
         PressEnd();
         pointerId = 0;
         if (!wasDrag) {
@@ -1877,6 +1949,20 @@ LRESULT TouchPreviewWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     if (msg == WM_POINTERCAPTURECHANGED && pointerId != 0 && LOWORD(wparam) == pointerId) {
         PressCancel();
         pointerId = 0;
+        return 0;
+    }
+    if (msg == WM_TIMER && wparam == kPreviewHoldTimerId) {
+        KillTimer(hwnd, kPreviewHoldTimerId);
+        if (cards.isValidIndex(pressCard) && !panning && !dragging && pointerId != 0) {
+            held = true;
+            HwndInvalidate(hwnd, false);
+        }
+        return 0;
+    }
+    if ((msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) && scrollMaxX > 0) {
+        int delta = GET_WHEEL_DELTA_WPARAM(wparam);
+        int dir = (msg == WM_MOUSEWHEEL) ? -delta : delta;
+        ScrollTo(scrollX + MulDiv(dir, DpiScale(hwnd, 120), WHEEL_DELTA));
         return 0;
     }
     if (msg == WM_KEYDOWN && wparam == VK_ESCAPE) {

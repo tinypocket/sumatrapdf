@@ -920,11 +920,20 @@ struct TabsCtrl : Wnd {
     // rect is laid out shifted by scrollX, which runs 0..scrollMaxX
     int scrollX = 0;
     int scrollMaxX = 0;
-    // a finger press on an overflowing strip: dragging pans it, a tap selects
+    // a finger press on the strip: sliding pans it, a tap selects, and a
+    // press held kTouchHoldToDragMs before sliding picks the tab up to move it
     bool touchPanPending = false;
     bool touchPanning = false;
     int panStartX = 0;
+    int panStartY = 0;
     int panStartScrollX = 0;
+    // the finger's contact, from WM_POINTER*: the promoted WM_LBUTTONDOWN can
+    // arrive only once the finger moves, so it can't tell how long it was held
+    bool touchDown = false;
+    bool touchMoved = false;
+    u64 touchDownTick = 0;
+    u64 touchMoveTick = 0;
+    Point touchDownPos;
     // the selected tab LayoutTabs last scrolled into view
     int scrolledToSelected = -1;
 
