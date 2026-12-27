@@ -1,7 +1,7 @@
-// Smart margins: the tab in the gap between two pages.
+// Smart margins: the dots in the gap between two pages.
 //
 // Smart margins trim the blank bands above and below each page's content, and
-// a small tab in the gap between two pages gives them back. Two things went
+// three dots in the gap between two pages give them back. Two things went
 // wrong there, and both are checked:
 //   - the page above came back scaled up and clipped at the right. Its height
 //     changed at an unchanged zoom, so the render cache still held its tiles
@@ -169,7 +169,7 @@ export async function testit(): Promise<void> {
     if (before.pages.length < 2) {
       throw new Error(`expected two pages in view, found ${JSON.stringify(before.pages)}`);
     }
-    // the middle of the gap toggles as well as the tab at its right
+    // the dots sit in the middle of the gap
     const gapY = Math.floor((before.pages[0].y1 + before.pages[1].y0) / 2);
     await clickAt(canvas, before.midX, gapY, 0);
     // The stale tiles showed only until the page re-rendered, which on a fast

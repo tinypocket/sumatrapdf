@@ -1676,21 +1676,23 @@ static bool IsFullPageImage(DisplayModel* dm, IPageElement* el, int pageNo) {
 // --- smart-margin gaps ------------------------------------------------------
 // Smart margins trim a page's top and bottom separately, and the two trims that
 // meet between one page and the next are one gap on screen: the footer of the
-// page above and the header of the page below. A small tab sits in that gap and
+// page above and the header of the page below. Three dots (the same as in the
+// Android reader) sit in the middle of that gap, and a click anywhere along it
 // opens or closes both - opening only the page above left the header below it
 // still cut, which is half of what the reader was after. A page with nothing
 // laid out above it (the first page, or any page in the one-at-a-time modes)
-// gets a tab on its top edge too, so its header can be had back as well.
+// gets dots on its top edge too, so its header can be had back as well.
 // Only the gap that was tapped changes: the point is to rescue the odd page the
 // trim got wrong without giving up the setting everywhere.
 
 struct MarginGap {
     int above = 0; // page whose bottom edge is at this gap, 0 for none
     int below = 0; // page whose top edge is at this gap, 0 for none
-    Rect badge;
-    // The tab is small and off to one side, so the middle of the gap toggles
-    // as well - it is the gutter between pages, so there is nothing there to
-    // hit by accident.
+    Point center;  // where the dots go
+    // The gap itself toggles along its whole width: it is the gutter between
+    // pages, so there is nothing there to hit by accident. Around the dots a
+    // taller area does, for fingers.
+    Rect gutter;
     Rect strip;
 };
 
@@ -1767,21 +1769,27 @@ static void SetMarginGapOpen(DisplayModel* dm, const MarginGap& g, bool open) {
 // the gaps in view that have something to say: a trim to give back, or one
 // already given back that can be taken away again
 static void CollectMarginGaps(HWND hwnd, DisplayModel* dm, Vec<MarginGap>& gaps) {
-    int dx = DpiScale(hwnd, 64);
-    int dy = DpiScale(hwnd, 18);
-    int inset = DpiScale(hwnd, 12);
-    auto add = [&](int above, int below, const Rect& page, int centerY) {
+    int stripDy = DpiScale(hwnd, 18);
+    int edge = DpiScale(hwnd, 4);
+    int canvasDy = dm->GetViewPort().dy;
+    auto add = [&](int above, int below, const Rect& page, int gapTop, int gapBottom) {
         MarginGap g;
         g.above = above;
         g.below = below;
         if (!MarginGapTrimmed(dm, g) && !MarginGapOpen(dm, g)) {
             return;
         }
-        // held to the right, out of the way of drop caps and initials, which
-        // sit at the left of the text block
-        g.badge = Rect{page.x + page.dx - dx - inset, centerY - dy / 2, dx, dy};
+        int centerY = (gapTop + gapBottom) / 2;
+        if (!above || !below) {
+            // beside a page on its own, but never off the edge of the window
+            // when the page fills it
+            bool isVisible = centerY >= -2 * edge && centerY <= canvasDy + 2 * edge;
+            centerY = isVisible ? std::clamp(centerY, edge, std::max(edge, canvasDy - edge)) : centerY;
+        }
+        g.center = Point{page.x + page.dx / 2, centerY};
+        g.gutter = Rect{page.x, gapTop, page.dx, std::max(gapBottom - gapTop, 0)};
         int stripDx = page.dx / 2;
-        g.strip = Rect{page.x + (page.dx - stripDx) / 2, g.badge.y, stripDx, dy};
+        g.strip = Rect{g.center.x - stripDx / 2, centerY - stripDy / 2, stripDx, stripDy};
         gaps.Append(g);
     };
     for (int pageNo = 1; pageNo <= dm->PageCount(); pageNo++) {
@@ -1794,18 +1802,18 @@ static void CollectMarginGaps(HWND hwnd, DisplayModel* dm, Vec<MarginGap>& gaps)
         int below = AdjacentPage(dm, pageNo, true);
         if (below) {
             // centred in the gutter, so it reads as belonging to both pages
-            add(pageNo, below, r, (pageBottom + dm->GetPageInfo(below)->pageOnScreen.y) / 2);
+            add(pageNo, below, r, pageBottom, dm->GetPageInfo(below)->pageOnScreen.y);
         } else {
-            add(pageNo, 0, r, pageBottom);
+            add(pageNo, 0, r, pageBottom, pageBottom + 2 * edge);
         }
         int above = AdjacentPage(dm, pageNo, false);
         if (!above) {
-            add(0, pageNo, r, r.y);
+            add(0, pageNo, r, r.y - 2 * edge, r.y);
         } else if (dm->GetPageInfo(above)->visibleRatio <= 0.0f) {
             // the page above is scrolled away, so the loop does not reach it,
             // but the gap between the two can still be in view
             Rect ra = dm->GetPageInfo(above)->pageOnScreen;
-            add(above, pageNo, r, (ra.y + ra.dy + r.y) / 2);
+            add(above, pageNo, r, ra.y + ra.dy, r.y);
         }
     }
 }
@@ -1822,28 +1830,36 @@ static void DropPageRenders(DisplayModel* dm, int pageNo) {
     gRenderCache->FreePage(dm, pageNo);
 }
 
-static bool ToggleSmartMarginAtPoint(MainWindow* win, int x, int y) {
+static bool FindMarginGapAt(MainWindow* win, Point pt, MarginGap& out) {
     DisplayModel* dm = win->AsFixed();
     if (!dm || !gGlobalPrefs->smartMargins) {
         return false;
     }
     Vec<MarginGap> gaps;
     CollectMarginGaps(win->hwndCanvas, dm, gaps);
-    Point pt{x, y};
     for (const MarginGap& g : gaps) {
-        if (!g.badge.Contains(pt) && !g.strip.Contains(pt)) {
-            continue;
+        if (g.gutter.Contains(pt) || g.strip.Contains(pt)) {
+            out = g;
+            return true;
         }
-        SetMarginGapOpen(dm, g, !MarginGapOpen(dm, g));
-        DropPageRenders(dm, g.above);
-        DropPageRenders(dm, g.below);
-        ScrollState state = dm->GetScrollState();
-        dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-        dm->SetScrollState(state);
-        win->RedrawAll(true);
-        return true;
     }
     return false;
+}
+
+static bool ToggleSmartMarginAtPoint(MainWindow* win, int x, int y) {
+    MarginGap g;
+    if (!FindMarginGapAt(win, Point{x, y}, g)) {
+        return false;
+    }
+    DisplayModel* dm = win->AsFixed();
+    SetMarginGapOpen(dm, g, !MarginGapOpen(dm, g));
+    DropPageRenders(dm, g.above);
+    DropPageRenders(dm, g.below);
+    ScrollState state = dm->GetScrollState();
+    dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
+    dm->SetScrollState(state);
+    win->RedrawAll(true);
+    return true;
 }
 
 static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
@@ -2441,36 +2457,18 @@ static void PaintPageFrameAndShadow(HDC hdc, Rect& bounds, Rect& /*pageRect*/, b
 }
 #endif
 
-static void DrawSmartMarginBadge(HDC hdc, const Rect& r, bool expanded) {
+// sizes as in the Android reader (ReaderViewport.kt)
+static void DrawMarginGapDots(HDC hdc, Point center) {
     Gdiplus::Graphics gfx(hdc);
     gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    COLORREF bg = ThemeControlBackgroundColor();
-    COLORREF fg = ThemeWindowDarkerTextColor();
-    Gdiplus::Color bgc(210, GetRValue(bg), GetGValue(bg), GetBValue(bg));
-    Gdiplus::SolidBrush br(bgc);
-    int d = std::min(r.dy, r.dx);
-    Gdiplus::GraphicsPath path;
-    path.AddArc(r.x, r.y, d, d, 180.0f, 90.0f);
-    path.AddArc(r.x + r.dx - d, r.y, d, d, 270.0f, 90.0f);
-    path.AddArc(r.x + r.dx - d, r.y + r.dy - d, d, d, 0.0f, 90.0f);
-    path.AddArc(r.x, r.y + r.dy - d, d, d, 90.0f, 90.0f);
-    path.CloseFigure();
-    gfx.FillPath(&br, &path);
-
-    // chevron: down = there is more page to show, up = collapse it again
-    Gdiplus::Pen pen(GdiRgbFromCOLORREF(fg), (Gdiplus::REAL)std::max(1, DpiScale(hdc, 2)));
-    pen.SetStartCap(Gdiplus::LineCapRound);
-    pen.SetEndCap(Gdiplus::LineCapRound);
-    int cx = r.x + r.dx / 2;
-    int cy = r.y + r.dy / 2;
-    int arm = DpiScale(hdc, 5);
-    int h = DpiScale(hdc, 3);
-    if (expanded) {
-        gfx.DrawLine(&pen, cx - arm, cy + h, cx, cy - h);
-        gfx.DrawLine(&pen, cx, cy - h, cx + arm, cy + h);
-    } else {
-        gfx.DrawLine(&pen, cx - arm, cy - h, cx, cy + h);
-        gfx.DrawLine(&pen, cx, cy + h, cx + arm, cy - h);
+    gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    Gdiplus::SolidBrush br(GdiRgbFromCOLORREF(ThemeWindowDarkerTextColor()));
+    float scale = (float)DpiScale(hdc, 100) / 100.0f;
+    float radius = 1.0f * scale;
+    float step = 5.0f * scale;
+    for (int i = -1; i <= 1; i++) {
+        gfx.FillEllipse(&br, (float)center.x + (float)i * step - radius, (float)center.y - radius, 2 * radius,
+                        2 * radius);
     }
 }
 
@@ -2869,14 +2867,14 @@ static bool DrawDocument(MainWindow* win, HDC hdc, Rect rcArea) {
 
     // Tell the reader when a page is showing less than its whole self, and
     // give them a way to get it back: the engine's content box is not always
-    // right, and a silently clipped page is worse than a taller one. The tabs
+    // right, and a silently clipped page is worse than a taller one. The dots
     // sit in the gaps, over the edges of the pages on both sides, so they go on
     // after every page is painted or the page below paints over half of each.
     if (gGlobalPrefs->smartMargins) {
         Vec<MarginGap> gaps;
         CollectMarginGaps(win->hwndCanvas, dm, gaps);
         for (const MarginGap& g : gaps) {
-            DrawSmartMarginBadge(hdc, g.badge, MarginGapOpen(dm, g));
+            DrawMarginGapDots(hdc, g.center);
         }
     }
 
@@ -3024,6 +3022,13 @@ static LRESULT OnSetCursorMouseNone(MainWindow* win, HWND hwnd) {
             SetCursorCached(GetCursorForResizeHandle(handle));
             return TRUE;
         }
+    }
+
+    MarginGap gap;
+    if (FindMarginGapAt(win, pt, gap)) {
+        SetCursorCached(IDC_HAND);
+        win->DeleteToolTip();
+        return TRUE;
     }
 
     // PDF form fields: I-beam over text/choice, hand over checkbox/radio

@@ -324,6 +324,8 @@ void DisplayModel::GetDisplayState(FileState* fs) {
 // how much blank page is left above and below the content when trimming, so a
 // cropped page still reads as a page rather than as text butted against an edge
 constexpr float kSmartMarginPadPt = 6.0f;
+// the least space between pages when trimming; the Android reader has the same
+constexpr int kSmartMarginGapDy = 12;
 
 // A running header or footer is a line of text that sits by itself at the top
 // or bottom of most pages - a page number, a chapter title, a book title. The
@@ -2113,6 +2115,10 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
         params.usePageZooms = true;
         params.windowMargin = ToDocumentLayoutMargin(windowMargin);
         params.pageSpacing = pageSpacing;
+        if (gGlobalPrefs->smartMargins) {
+            // room for the dots that open a trimmed gap (see MarginGap in Canvas.cpp)
+            params.pageSpacing.dy = std::max(pageSpacing.dy, MulDiv(kSmartMarginGapDy, uiDpi, 96));
+        }
         params.paddingAfterLastPage = gGlobalPrefs->paddingAfterLastPage;
         layout.Relayout(params);
 
