@@ -961,7 +961,8 @@ constexpr u32 kSmartCacheMagic = 0x314d5343; // "CSM1"
 // 2: overlapping text lines are joined and stray spaces ignored, which finds
 // footers version 1 missed
 // 3: headers and footers of scanned pages are found by their look
-constexpr u32 kSmartCacheVersion = 3;
+// 4: blank text no longer counts as content
+constexpr u32 kSmartCacheVersion = 4;
 
 struct SmartMarginCacheHeader {
     u32 magic;

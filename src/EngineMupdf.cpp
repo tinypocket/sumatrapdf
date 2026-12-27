@@ -4319,12 +4319,25 @@ static void ink_stroke_path(fz_context* ctx, fz_device* dev, const fz_path* path
                             fz_matrix ctm, fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
     fz_stroke_path(ctx, INK_INNER(dev), path, stroke, ctm, cs, color, alpha, cp);
 }
+// Text of nothing but spaces draws nothing, but its box is a point (or a line)
+// on the baseline, which held the page's content box open that far. Judged by
+// the shape, not the character: music fonts have real signs on odd codes.
+static bool IsBlankText(fz_context* ctx, const fz_text* text, fz_matrix ctm) {
+    return fz_is_empty_rect(fz_bound_text(ctx, text, nullptr, ctm));
+}
+
 static void ink_fill_text(fz_context* ctx, fz_device* dev, const fz_text* text, fz_matrix ctm, fz_colorspace* cs,
                           const float* color, float alpha, fz_color_params cp) {
+    if (IsBlankText(ctx, text, ctm)) {
+        return;
+    }
     fz_fill_text(ctx, INK_INNER(dev), text, ctm, cs, color, alpha, cp);
 }
 static void ink_stroke_text(fz_context* ctx, fz_device* dev, const fz_text* text, const fz_stroke_state* stroke,
                             fz_matrix ctm, fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
+    if (IsBlankText(ctx, text, ctm)) {
+        return;
+    }
     fz_stroke_text(ctx, INK_INNER(dev), text, stroke, ctm, cs, color, alpha, cp);
 }
 static void ink_fill_shade(fz_context* ctx, fz_device* dev, fz_shade* shade, fz_matrix ctm, float alpha,
