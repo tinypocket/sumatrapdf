@@ -316,3 +316,129 @@ TempStr TouchBrowserAddressToUrlTemp(Str address, bool* guessedHost) {
 
     return TouchBrowserSearchUrlTemp(s);
 }
+
+TempStr TouchBrowserAddressKeyTemp(Str url) {
+    Str s = url;
+    int hash = str::IndexOfChar(s, '#');
+    if (hash >= 0) {
+        s = Str(s.s, hash);
+    }
+    int scheme = str::IndexOf(s, StrL("://"));
+    if (scheme >= 0) {
+        s = Str(s.s + scheme + 3, len(s) - scheme - 3);
+    }
+    if (str::StartsWithI(s, StrL("www."))) {
+        s = Str(s.s + 4, len(s) - 4);
+    }
+    while (len(s) > 0 && s.s[len(s) - 1] == '/') {
+        s = Str(s.s, len(s) - 1);
+    }
+    return str::DupTemp(s);
+}
+
+bool TouchBrowserIsSearchResult(Str url) {
+    TempStr key = TouchBrowserAddressKeyTemp(url);
+    int slash = str::IndexOfChar(key, '/');
+    if (slash < 0) {
+        return false;
+    }
+    Str host(key.s, slash);
+    Str path(key.s + slash, len(key) - slash);
+    if (str::StartsWithI(host, StrL("google."))) {
+        return str::StartsWithI(path, StrL("/search")) || str::StartsWithI(path, StrL("/url"));
+    }
+    if (str::EqI(host, StrL("bing.com"))) {
+        return str::StartsWithI(path, StrL("/search"));
+    }
+    return str::EqI(host, StrL("duckduckgo.com")) && str::Contains(path, StrL("q="));
+}
+
+// lower case for any script, not just ASCII: page titles are in every language
+static TempStr LowerTemp(Str s) {
+    if (!s) {
+        return {};
+    }
+    TempWStr w = ToWStrTemp(s);
+    CharLowerBuffW(w.s, (DWORD)len(w));
+    return ToUtf8Temp(w);
+}
+
+static bool IsWordChar(char c) {
+    // a byte of a non-ASCII letter counts as part of a word
+    return str::IsAlNum(c) || (u8)c >= 0x80;
+}
+
+// whether `word` is in `text`, and whether some occurrence begins a word
+static bool FindWord(Str text, Str word, bool* startsWord) {
+    bool found = false;
+    for (int i = 0; i + len(word) <= len(text); i++) {
+        if (memcmp(text.s + i, word.s, (size_t)len(word)) != 0) {
+            continue;
+        }
+        found = true;
+        if (i == 0 || !IsWordChar(text.s[i - 1])) {
+            *startsWord = true;
+            return true;
+        }
+    }
+    return found;
+}
+
+int TouchBrowserSuggestRank(Str typed, Str title, Str url) {
+    Str q = LowerTemp(typed);
+    while (len(q) > 0 && str::IsWs(q.s[0])) {
+        q = Str(q.s + 1, len(q) - 1);
+    }
+    while (len(q) > 0 && str::IsWs(q.s[len(q) - 1])) {
+        q = Str(q.s, len(q) - 1);
+    }
+    bool oneWord = true;
+    for (int i = 0; i < len(q); i++) {
+        oneWord = oneWord && !str::IsWs(q.s[i]);
+    }
+    if (oneWord) {
+        // a typed or pasted address: compare it the way addresses are compared,
+        // but keep a trailing slash out of it only when something is left
+        int scheme = str::IndexOf(q, StrL("://"));
+        if (scheme >= 0) {
+            q = Str(q.s + scheme + 3, len(q) - scheme - 3);
+        }
+        if (str::StartsWithI(q, StrL("www."))) {
+            q = Str(q.s + 4, len(q) - 4);
+        }
+    }
+    if (len(q) == 0) {
+        return -1;
+    }
+    TempStr name = LowerTemp(title);
+    TempStr address = LowerTemp(TouchBrowserAddressKeyTemp(url));
+    bool allStartWords = true;
+    int i = 0;
+    while (i < len(q)) {
+        while (i < len(q) && str::IsWs(q.s[i])) {
+            i++;
+        }
+        int start = i;
+        while (i < len(q) && !str::IsWs(q.s[i])) {
+            i++;
+        }
+        if (i == start) {
+            break;
+        }
+        Str word(q.s + start, i - start);
+        bool startsWord = false;
+        bool inName = FindWord(name, word, &startsWord);
+        bool inAddress = FindWord(address, word, &startsWord);
+        if (!inName && !inAddress) {
+            return -1;
+        }
+        allStartWords = allStartWords && startsWord;
+    }
+    if (str::StartsWith(address, q)) {
+        return 0;
+    }
+    if (str::StartsWith(name, q)) {
+        return 1;
+    }
+    return allStartWords ? 2 : 3;
+}

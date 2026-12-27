@@ -101,6 +101,24 @@ void BrowserUrl_UnitTests() {
     TouchBrowserAddressToUrlTemp(StrL("weather"), &guessed);
     utassert(!guessed);
 
+    // the address bar's suggestions
+    utassert(str::Eq(TouchBrowserAddressKeyTemp(StrL("https://www.a.com/b/#top")), StrL("a.com/b")));
+    utassert(TouchBrowserIsSearchResult(StrL("https://www.google.com/search?q=cats")));
+    utassert(!TouchBrowserIsSearchResult(StrL("https://www.google.com/")));
+    utassert(!TouchBrowserIsSearchResult(StrL("https://maps.google.com/search")));
+    Str hymns = StrL("My Hymns");
+    Str melodos = StrL("https://www.melodos.com/chant/");
+    utassert(TouchBrowserSuggestRank(StrL("melo"), hymns, melodos) == 0);
+    utassert(TouchBrowserSuggestRank(StrL("https://www.melo"), hymns, melodos) == 0);
+    utassert(TouchBrowserSuggestRank(StrL("MY H"), hymns, melodos) == 1);
+    utassert(TouchBrowserSuggestRank(StrL("chant hymn"), hymns, melodos) == 2);
+    utassert(TouchBrowserSuggestRank(StrL("ymns"), hymns, melodos) == 3);
+    utassert(TouchBrowserSuggestRank(StrL("hymns news"), hymns, melodos) == -1);
+    utassert(TouchBrowserSuggestRank(StrL("  "), hymns, melodos) == -1);
+    // Greek, typed in lower case, against a capitalized title
+    utassert(TouchBrowserSuggestRank(StrL("\xCF\x85\xCE\xBC\xCE\xBD"), StrL("\xCE\xA5\xCE\xBC\xCE\xBD\xCE\xBF\xCE\xB9"),
+                                     melodos) == 1);
+
     // Which file types the browser pulls out and opens as a document.
     // Regression: the engine also opens .html/.txt/images, so using
     // IsSupportedFileType here hijacked ordinary web links - a link to

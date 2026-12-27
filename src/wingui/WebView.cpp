@@ -650,6 +650,107 @@ class webview2_document_title_changed_handler : public ICoreWebView2DocumentTitl
     ULONG m_refCount = 1;
 };
 
+// Receives the PNG asked for by the handler below. Deliberately knows nothing of
+// the WebviewWnd, which may be gone by the time the image arrives.
+class webview2_get_favicon_handler : public ICoreWebView2GetFaviconCompletedHandler {
+  public:
+    webview2_get_favicon_handler(void (*cb)(Str, Str), Str url) : m_cb(cb), m_url(str::Dup(url)) {}
+    virtual ~webview2_get_favicon_handler() { str::Free(m_url); }
+    ULONG STDMETHODCALLTYPE AddRef() { return ++m_refCount; }
+    ULONG STDMETHODCALLTYPE Release() {
+        ULONG n = --m_refCount;
+        if (n == 0) {
+            delete this;
+        }
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID* ppv) {
+        if (!ppv) {
+            return E_POINTER;
+        }
+        *ppv = nullptr;
+        if (riid == IID_IUnknown || riid == __uuidof(ICoreWebView2GetFaviconCompletedHandler)) {
+            *ppv = static_cast<ICoreWebView2GetFaviconCompletedHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT errorCode, IStream* stream) {
+        if (FAILED(errorCode) || !stream) {
+            return S_OK;
+        }
+        str::Builder png;
+        char buf[4096];
+        // an icon is a few KB; anything huge is not worth keeping
+        while (len(png) < 512 * 1024) {
+            ULONG n = 0;
+            HRESULT hr = stream->Read(buf, sizeof(buf), &n);
+            if (FAILED(hr) || n == 0) {
+                break;
+            }
+            png.Append(Str(buf, (int)n));
+        }
+        if (len(png) > 0) {
+            m_cb(m_url, ToStrTemp(png));
+        }
+        return S_OK;
+    }
+
+  private:
+    void (*m_cb)(Str, Str) = nullptr;
+    Str m_url;
+    ULONG m_refCount = 1;
+};
+
+class webview2_favicon_changed_handler : public ICoreWebView2FaviconChangedEventHandler {
+  public:
+    explicit webview2_favicon_changed_handler(WebviewWnd* wnd) : m_wnd(wnd) {}
+    virtual ~webview2_favicon_changed_handler() = default;
+    ULONG STDMETHODCALLTYPE AddRef() { return ++m_refCount; }
+    ULONG STDMETHODCALLTYPE Release() {
+        ULONG n = --m_refCount;
+        if (n == 0) {
+            delete this;
+        }
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID* ppv) {
+        if (!ppv) {
+            return E_POINTER;
+        }
+        *ppv = nullptr;
+        if (riid == IID_IUnknown || riid == __uuidof(ICoreWebView2FaviconChangedEventHandler)) {
+            *ppv = static_cast<ICoreWebView2FaviconChangedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, IUnknown* /*args*/) {
+        if (!sender || !m_wnd || !m_wnd->events.faviconLoaded) {
+            return S_OK;
+        }
+        ICoreWebView2_15* wv15 = nullptr;
+        if (FAILED(sender->QueryInterface(IID_PPV_ARGS(&wv15))) || !wv15) {
+            return S_OK;
+        }
+        WCHAR* source = nullptr;
+        if (SUCCEEDED(sender->get_Source(&source)) && source) {
+            auto* handler = new webview2_get_favicon_handler(m_wnd->events.faviconLoaded, ToUtf8Temp(source));
+            wv15->GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, handler);
+            handler->Release();
+        }
+        CoTaskMemFree(source);
+        wv15->Release();
+        return S_OK;
+    }
+
+  private:
+    WebviewWnd* m_wnd = nullptr;
+    ULONG m_refCount = 1;
+};
+
 class webview2_dom_content_loaded_handler : public ICoreWebView2DOMContentLoadedEventHandler {
   public:
     explicit webview2_dom_content_loaded_handler(WebviewWnd* wnd) : m_wnd(wnd) {}
@@ -1424,6 +1525,18 @@ void WebviewWnd::OnControllerReady(ICoreWebView2Controller* controller) {
         handler->Release();
     }
 
+    if (events.faviconLoaded) {
+        // on ICoreWebView2_15; an older runtime just leaves sites without icons
+        ICoreWebView2_15* wv15 = nullptr;
+        if (SUCCEEDED(webview->QueryInterface(IID_PPV_ARGS(&wv15))) && wv15) {
+            auto* handler = new webview2_favicon_changed_handler(this);
+            ::EventRegistrationToken token = {};
+            wv15->add_FaviconChanged(handler, &token);
+            handler->Release();
+            wv15->Release();
+        }
+    }
+
     // WebResourceResponseReceived is on ICoreWebView2_2 (a later interface than
     // the one we hold), so it has to be queried for; an older runtime simply
     // doesn't deliver the event and the host falls back to URL-based detection.
@@ -1797,6 +1910,18 @@ void WebviewWnd::GoBack() {
 void WebviewWnd::GoForward() {
     if (webview) {
         webview->GoForward();
+    }
+}
+
+void WebviewWnd::Reload() {
+    if (webview) {
+        webview->Reload();
+    }
+}
+
+void WebviewWnd::Stop() {
+    if (webview) {
+        webview->Stop();
     }
 }
 
@@ -2323,6 +2448,8 @@ TempStr WebviewWnd::GetDocumentTitle() const {
 }
 void WebviewWnd::GoBack() {}
 void WebviewWnd::GoForward() {}
+void WebviewWnd::Reload() {}
+void WebviewWnd::Stop() {}
 void WebviewWnd::SetZoomPercent(int) {}
 int WebviewWnd::GetZoomPercent() const {
     return 100;

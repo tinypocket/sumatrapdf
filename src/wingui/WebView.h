@@ -40,6 +40,10 @@ struct WebViewEvents {
     // the page's document title changed (fires on load and on any later change).
     // The in-product browser labels its tabs with it.
     void (*documentTitleChanged)(void* ctx, Str title) = nullptr;
+    // The site's icon, as PNG bytes, once WebView2 has it. No ctx: the image
+    // arrives asynchronously, possibly after the tab that asked is gone, so the
+    // callback only gets what it needs to file the icon under its page.
+    void (*faviconLoaded)(Str pageUrl, Str png) = nullptr;
     // The HTTP response for a TOP-LEVEL document navigation arrived (headers
     // only; the body is still streaming). `contentType` is the raw Content-Type
     // header, "" when the server sent none. This is the only reliable way to
@@ -138,6 +142,8 @@ struct WebviewWnd : Wnd {
     void RebuildBindScript();
     void GoBack();
     void GoForward();
+    void Reload();
+    void Stop();
     // the document's current title (""/empty when there is none). WebView2 only
     // raises documentTitleChanged when the title CHANGES, so a reload of the
     // same page never re-reports it - a host that dropped its copy on

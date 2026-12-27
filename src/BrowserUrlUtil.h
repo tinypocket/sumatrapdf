@@ -13,3 +13,11 @@ TempStr TbChipLabel(Str url);
 // out not to exist can fall back to searching for the text
 TempStr TouchBrowserAddressToUrlTemp(Str address, bool* guessedHost = nullptr);
 TempStr TouchBrowserSearchUrlTemp(Str text);
+// what the address bar's suggestions match on and show: the address without
+// its scheme, "www.", "#fragment" and closing slash
+TempStr TouchBrowserAddressKeyTemp(Str url);
+// a search engine's result page: not a site anyone wants suggested again
+bool TouchBrowserIsSearchResult(Str url);
+// how well a favorite or visited page fits what was typed: 0 best .. 3, or -1
+// when some typed word is in neither the title nor the address
+int TouchBrowserSuggestRank(Str typed, Str title, Str url);

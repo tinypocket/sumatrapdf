@@ -39,6 +39,9 @@
 #include "Toolbar.h"
 #include "TopBar.h"
 #include "base/Pixmap.h"
+#include "TouchMetrics.h"
+
+#include <shlwapi.h>
 
 constexpr int kNavRowPadding = 6;
 constexpr int kNavBtnGap = 4;
@@ -348,7 +351,7 @@ SimpleBrowserWindow* SimpleBrowserWindowCreate(const SimpleBrowserCreateArgs& ar
 // which also does its own hit-testing: system Button controls can't be made to
 // look like the design's rounded pills.
 constexpr int kTbTabsRowDy = 40; // tab strip row
-constexpr int kTbFavRowDy = 36;  // favorites bar (only when there are favorites)
+constexpr int kTbFavRowDy = 40;  // favorites bar (only when there are favorites)
 constexpr int kTbNavRowDy = 56;  // nav row
 
 constexpr int kTbTabsPadX = 12;
@@ -363,17 +366,35 @@ constexpr int kTbTabInnerGap = 8;
 constexpr int kTbTabCloseDx = 18;
 constexpr int kTbNewTabDx = 32;
 
-constexpr int kTbFavPadX = 16;
-constexpr int kTbFavGap = 18;
+constexpr int kTbFavPadX = 12;
+constexpr int kTbFavGap = 4;
+constexpr int kTbFavChipDy = 32;
+constexpr int kTbFavChipPadX = 10;
+constexpr int kTbFavChipMaxDx = 200;
+constexpr int kTbFavIconDx = 18;
+constexpr int kTbFavIconGap = 8;
+constexpr int kTbTabIconDx = 16;
 
-constexpr int kTbNavPadX = 16;
-constexpr int kTbNavGap = 10;
+constexpr int kTbNavPadX = 12;
+constexpr int kTbNavGap = 8;
+constexpr int kTbNavIconGap = 2; // between the icon buttons
 constexpr int kTbNavBtnDy = 34;
 constexpr int kTbNavBtnPadX = 14;
 constexpr int kTbNavRadius = 8;
-constexpr int kTbUrlDy = 36;
-constexpr int kTbUrlPadX = 14;
-constexpr int kTbIconBtnDx = 34;
+constexpr int kTbUrlDy = 40; // a pill, with a button inside each end
+constexpr int kTbUrlInset = 4;
+constexpr int kTbUrlBtnDx = 32;
+constexpr int kTbUrlTextGap = 6;
+constexpr int kTbIconBtnDx = 40;
+
+// the address field's suggestions
+constexpr int kTbSuggestMax = 6;
+constexpr int kTbSuggestRowDy = 52;
+constexpr int kTbSuggestPad = 6;
+constexpr int kTbSuggestRadius = 12;
+constexpr int kTbSuggestIconDx = 24;
+constexpr int kTbSuggestMinDx = 320;
+constexpr int kTbSuggestFollowMs = 100;
 
 // font sizes (logical px), also from the spec
 constexpr int kTbFontTab = 13;
@@ -382,6 +403,7 @@ constexpr int kTbFontBtn = 13;
 constexpr int kTbFontUrl = 14;
 constexpr int kTbFontMenu = 14;
 constexpr int kTbFontDlgTitle = 17;
+constexpr int kTbFontMeta = 12;
 
 // each tab is a live WebView2 control (its own renderer process), and the strip
 // stops being readable well before this many anyway
@@ -389,8 +411,10 @@ constexpr int kTbMaxTabs = 10;
 
 // "..." menu
 constexpr int kTbMenuMinDx = 180;
-constexpr int kTbMenuDx = 300;
-constexpr int kTbMenuItemDy = 38; // 14px text + 9px padding top/bottom
+constexpr int kTbMenuDx = 340;
+constexpr int kTbMenuItemDy = 42; // a finger-sized row
+constexpr int kTbMenuIconDx = 20;
+constexpr int kTbMenuIconGap = 12;
 constexpr int kTbMenuSepDy = 9;
 constexpr int kTbMenuPad = 6;
 constexpr int kTbMenuRadius = 10;
@@ -398,7 +422,7 @@ constexpr int kTbMenuItemRadius = 6;
 constexpr int kTbMenuItemPadX = 12;
 
 // "Manage favorites" modal
-constexpr int kTbFavMgrDx = 480; // room for a name plus four 28px buttons
+constexpr int kTbFavMgrDx = 520; // room for a name plus four buttons
 constexpr int kTbFavMgrMaxDy = 520;
 constexpr int kTbFavMgrRadius = 14;
 constexpr int kTbFavMgrHeaderDy = 63; // 20 + 17px line + 20, rounded
@@ -406,11 +430,13 @@ constexpr int kTbFavMgrFooterDy = 64; // 14 + 36 + 14
 constexpr int kTbFavMgrHeadPadX = 24; // header / footer horizontal padding
 constexpr int kTbFavMgrListPadX = 16; // list area horizontal padding
 constexpr int kTbFavMgrListPadY = 10; // list area vertical padding
-constexpr int kTbFavMgrRowDy = 44;    // 8 + 28 + 8
+constexpr int kTbFavMgrRowDy = 56;    // a name over its address
 constexpr int kTbFavMgrRowPad = 8;
 constexpr int kTbFavMgrRowGap = 10;
+constexpr int kTbFavMgrBtnGap = 2;
+constexpr int kTbFavMgrIconDx = 24;
 constexpr int kTbFavMgrRowRadius = 8;
-constexpr int kTbFavMgrBtnDx = 28;
+constexpr int kTbFavMgrBtnDx = 36;
 constexpr int kTbFavMgrBtnRadius = 7;
 constexpr int kTbFavMgrGripDx = 14;
 constexpr int kTbFavMgrEmptyDy = 80; // 30 padding + a line + 30
@@ -445,6 +471,9 @@ constexpr double kTbSpinnerTurnMs = 900.0;
 // The page the user came from stays up instead, until the new one has parsed
 // its document (plus a moment to paint it) or finished, or kTbHoldMaxMs passed.
 constexpr UINT_PTR kTbHoldTimerId = 74;
+// a finger resting on a tab or a favorite: picks it up (see TbChromeWnd)
+constexpr UINT_PTR kTbTouchHoldTimerId = 75;
+constexpr UINT_PTR kTbSuggestTimerId = 76;
 constexpr int kTbHoldAfterDomMs = 120;
 constexpr int kTbHoldMaxMs = 2000;
 // switching to a tab that has loaded before: just long enough for it to wake
@@ -461,6 +490,7 @@ struct TbChromeWnd;
 struct TbMenuWnd;
 struct TbFavMgrWnd;
 struct TbScrimWnd;
+struct TbSuggestWnd;
 
 // One browser tab: its own WebView2 control plus the state the tab strip draws
 // for it. `this` is the WebViewEvents ctx of its own webview, so the navigation
@@ -554,6 +584,7 @@ struct TouchBrowser {
     TbMenuWnd* menuWnd = nullptr;
     TbFavMgrWnd* favMgr = nullptr;
     TbScrimWnd* scrim = nullptr;
+    TbSuggestWnd* suggest = nullptr;
     // the address field just took focus, so the click that gave it focus
     // selects the whole address (as every browser does) rather than dropping a
     // caret in the middle of the url
@@ -755,68 +786,6 @@ static void TbDrawChevron(HDC hdc, HWND hwnd, const Rect& box, COLORREF col, boo
     }
 }
 
-// the delete button's trash can
-static void TbDrawTrash(HDC hdc, HWND hwnd, const Rect& box, COLORREF col) {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    float u = (float)DpiScale(hwnd, 1000) / 1000.0f;
-    float cx = (float)box.x + (float)box.dx / 2;
-    float cy = (float)box.y + (float)box.dy / 2;
-    Gdiplus::Pen pen(GdiRgbFromCOLORREF(col), TbScaleF(hwnd, 1.4f));
-    // lid
-    g.DrawLine(&pen, cx - 5.5f * u, cy - 3.5f * u, cx + 5.5f * u, cy - 3.5f * u);
-    // handle
-    g.DrawLine(&pen, cx - 2.0f * u, cy - 5.5f * u, cx + 2.0f * u, cy - 5.5f * u);
-    g.DrawLine(&pen, cx - 2.0f * u, cy - 5.5f * u, cx - 2.0f * u, cy - 3.5f * u);
-    g.DrawLine(&pen, cx + 2.0f * u, cy - 5.5f * u, cx + 2.0f * u, cy - 3.5f * u);
-    // body
-    g.DrawLine(&pen, cx - 4.0f * u, cy - 3.0f * u, cx - 3.4f * u, cy + 5.5f * u);
-    g.DrawLine(&pen, cx + 4.0f * u, cy - 3.0f * u, cx + 3.4f * u, cy + 5.5f * u);
-    g.DrawLine(&pen, cx - 3.4f * u, cy + 5.5f * u, cx + 3.4f * u, cy + 5.5f * u);
-}
-
-// the rename button's pencil, drawn as a 45-degree body with a pointed tip.
-// A path rather than a glyph: the codebase keeps every string literal ASCII, so
-// icon characters are out.
-static void TbDrawPencil(HDC hdc, HWND hwnd, const Rect& box, COLORREF col) {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    float u = (float)DpiScale(hwnd, 1000) / 1000.0f;
-    float cx = (float)box.x + (float)box.dx / 2;
-    float cy = (float)box.y + (float)box.dy / 2;
-    // unit vectors along the pencil (pointing up-right) and across it
-    const float k = 0.70711f;
-    float dx = k, dy = -k; // along
-    float px = k, py = k;  // across
-    float halfLen = 6.2f * u;
-    float halfW = 2.2f * u;
-    float collar = 2.4f * u; // distance from the tip to where the body starts
-    auto pt = [&](float along, float across) {
-        return Gdiplus::PointF(cx + dx * along + px * across, cy + dy * along + py * across);
-    };
-    Gdiplus::PointF tip = pt(-halfLen, 0);
-    Gdiplus::PointF c1 = pt(-halfLen + collar, halfW);
-    Gdiplus::PointF c2 = pt(-halfLen + collar, -halfW);
-    Gdiplus::PointF e1 = pt(halfLen, halfW);
-    Gdiplus::PointF e2 = pt(halfLen, -halfW);
-    Gdiplus::GraphicsPath body;
-    body.AddLine(tip, c1);
-    body.AddLine(c1, e1);
-    body.AddLine(e1, e2);
-    body.AddLine(e2, c2);
-    body.AddLine(c2, tip);
-    body.CloseFigure();
-    Gdiplus::Pen pen(GdiRgbFromCOLORREF(col), TbScaleF(hwnd, 1.3f));
-    pen.SetLineJoin(Gdiplus::LineJoinRound);
-    g.DrawPath(&pen, &body);
-    // the collar line separating the tip from the body
-    g.DrawLine(&pen, c1, c2);
-    // and the ferrule near the far end
-    Gdiplus::PointF f1 = pt(halfLen - 2.2f * u, halfW);
-    Gdiplus::PointF f2 = pt(halfLen - 2.2f * u, -halfW);
-    g.DrawLine(&pen, f1, f2);
-}
-
 // the 6-dot grab handle that marks a favorites row as draggable
 static void TbDrawGrip(HDC hdc, HWND hwnd, const Rect& box, COLORREF col) {
     Gdiplus::Graphics g(hdc);
@@ -832,6 +801,141 @@ static void TbDrawGrip(HDC hdc, HWND hwnd, const Rect& box, COLORREF col) {
         for (float ry : cys) {
             g.FillEllipse(&br, x0 + c * unit - r, y0 + ry * unit - r, r * 2, r * 2);
         }
+    }
+}
+
+// The browser's icons: the same 24-unit stroke shapes as the Android app's
+// (Tabler Icons, MIT license), drawn as paths so they follow the theme's colors
+// and stay sharp at any scale.
+enum class TbGlyph {
+    None,
+    ArrowLeft,
+    ArrowRight,
+    Reload,
+    Close,
+    Home,
+    Lock,
+    Globe,
+    Search,
+    Star,
+    StarFilled,
+    History,
+    Plus,
+    Pencil,
+    Trash,
+    Moon,
+    Info,
+};
+
+static void TbDrawGlyph(HDC hdc, HWND hwnd, const Rect& box, TbGlyph glyph, COLORREF col, int sizeDip = 22) {
+    if (glyph == TbGlyph::None) {
+        return;
+    }
+    using Gdiplus::PointF;
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    float u = TbScaleF(hwnd, (float)sizeDip) / 24.0f;
+    g.TranslateTransform((float)box.x + (float)box.dx / 2 - 12.0f * u, (float)box.y + (float)box.dy / 2 - 12.0f * u);
+    g.ScaleTransform(u, u);
+    Gdiplus::Color c = GdiRgbFromCOLORREF(col);
+    Gdiplus::Pen pen(c, 1.7f);
+    pen.SetStartCap(Gdiplus::LineCapRound);
+    pen.SetEndCap(Gdiplus::LineCapRound);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    auto lines = [&](std::initializer_list<PointF> pts) { g.DrawLines(&pen, pts.begin(), (INT)pts.size()); };
+    auto circle = [&](float x, float y, float r) { g.DrawEllipse(&pen, x - r, y - r, 2 * r, 2 * r); };
+    switch (glyph) {
+        case TbGlyph::ArrowLeft:
+            lines({{19, 12}, {5, 12}});
+            lines({{11, 6}, {5, 12}, {11, 18}});
+            break;
+        case TbGlyph::ArrowRight:
+            lines({{5, 12}, {19, 12}});
+            lines({{13, 6}, {19, 12}, {13, 18}});
+            break;
+        case TbGlyph::Reload:
+            g.DrawArc(&pen, 4.0f, 4.0f, 16.0f, 16.0f, -7.0f, -151.0f);
+            lines({{4, 5}, {4, 9}, {8, 9}});
+            g.DrawArc(&pen, 4.0f, 4.0f, 16.0f, 16.0f, 173.0f, -151.0f);
+            lines({{20, 19}, {20, 15}, {16, 15}});
+            break;
+        case TbGlyph::Close:
+            lines({{6, 6}, {18, 18}});
+            lines({{18, 6}, {6, 18}});
+            break;
+        case TbGlyph::Home:
+            lines({{3, 12}, {12, 3}, {21, 12}});
+            lines({{5.5f, 10.5f}, {5.5f, 20}, {18.5f, 20}, {18.5f, 10.5f}});
+            lines({{9.5f, 20}, {9.5f, 14.5f}, {14.5f, 14.5f}, {14.5f, 20}});
+            break;
+        case TbGlyph::Lock: {
+            Gdiplus::GraphicsPath body;
+            TbRoundRectPath(body, Gdiplus::RectF(5, 11, 14, 10), 2.0f);
+            g.DrawPath(&pen, &body);
+            lines({{8, 11}, {8, 7}});
+            g.DrawArc(&pen, 8.0f, 3.0f, 8.0f, 8.0f, 180.0f, 180.0f);
+            lines({{16, 7}, {16, 11}});
+            break;
+        }
+        case TbGlyph::Globe:
+            circle(12, 12, 9);
+            g.DrawEllipse(&pen, 8.0f, 3.0f, 8.0f, 18.0f);
+            lines({{3.6f, 9}, {20.4f, 9}});
+            lines({{3.6f, 15}, {20.4f, 15}});
+            break;
+        case TbGlyph::Search:
+            circle(10, 10, 7);
+            lines({{15, 15}, {21, 21}});
+            break;
+        case TbGlyph::Star:
+        case TbGlyph::StarFilled: {
+            PointF pts[10];
+            for (int i = 0; i < 10; i++) {
+                float r = (i % 2 == 0) ? 9.5f : 4.1f;
+                float a = (float)(-3.14159265 / 2 + i * 3.14159265 / 5);
+                pts[i] = PointF(12.0f + r * cosf(a), 12.6f + r * sinf(a));
+            }
+            if (glyph == TbGlyph::StarFilled) {
+                Gdiplus::SolidBrush br(c);
+                g.FillPolygon(&br, pts, 10);
+            }
+            g.DrawPolygon(&pen, pts, 10);
+            break;
+        }
+        case TbGlyph::History:
+            circle(12, 12, 9);
+            lines({{12, 7}, {12, 12}, {15, 14}});
+            break;
+        case TbGlyph::Plus:
+            lines({{12, 5}, {12, 19}});
+            lines({{5, 12}, {19, 12}});
+            break;
+        case TbGlyph::Pencil:
+            lines({{4, 20}, {8, 20}, {18.5f, 9.5f}, {14.5f, 5.5f}, {4, 16}, {4, 20}});
+            lines({{12.5f, 7.5f}, {16.5f, 11.5f}});
+            break;
+        case TbGlyph::Trash:
+            lines({{4, 7}, {20, 7}});
+            lines({{10, 11}, {10, 17}});
+            lines({{14, 11}, {14, 17}});
+            lines({{5.5f, 7}, {6.5f, 20.5f}, {17.5f, 20.5f}, {18.5f, 7}});
+            lines({{9, 7}, {9, 3.5f}, {15, 3.5f}, {15, 7}});
+            break;
+        case TbGlyph::Moon: {
+            Gdiplus::GraphicsPath moon;
+            moon.AddArc(3.0f, 3.0f, 18.0f, 18.0f, 13.0f, 257.0f);
+            moon.AddArc(9.5f, 1.2f, 13.0f, 13.0f, 205.0f, -156.0f);
+            moon.CloseFigure();
+            g.DrawPath(&pen, &moon);
+            break;
+        }
+        case TbGlyph::Info:
+            circle(12, 12, 9);
+            lines({{12, 11}, {12, 16.5f}});
+            lines({{12, 7.5f}, {12, 7.6f}});
+            break;
+        default:
+            break;
     }
 }
 
@@ -1179,8 +1283,12 @@ static void TbRedrawChrome(TouchBrowser* tb);
 static void TbRelayoutChrome(TouchBrowser* tb);
 // screen rect of the "..." button, which the popups anchor to
 static Rect TbMenuAnchorScreenRect(TouchBrowser* tb);
-static void TbShowFavMgr(TouchBrowser* tb);
+static void TbShowFavMgr(TouchBrowser* tb, int renameIdx = -1);
 static void TbShowMenu(TouchBrowser* tb);
+static void TbShowFavMenu(TouchBrowser* tb, int idx, const Rect& anchor);
+static void TbUpdateSuggestions(TouchBrowser* tb);
+static void TbHideSuggestions(TouchBrowser* tb);
+static bool TbSuggestKey(TouchBrowser* tb, WPARAM key);
 static TempStr TbSaveLoginLabelTemp(TbTab* t);
 static void TbSaveLoginOffer(TouchBrowser* tb);
 static void TbClearLoginOffer(TbTab* t);
@@ -1315,6 +1423,9 @@ static void TbSearchNow(TbSearchReq* req) {
     delete req;
 }
 
+static void TbRecordVisit(Str url, Str title);
+static void TbTitleVisit(Str url, Str title);
+
 static void TbNavigationCompleted(void* ctx, Str url, bool success) {
     auto* tab = (TbTab*)ctx;
     logf("tb: navigation completed '%s'\n", url);
@@ -1355,6 +1466,9 @@ static void TbNavigationCompleted(void* ctx, Str url, bool success) {
         if (!str::IsEmptyOrWhiteSpace(t)) {
             str::ReplaceWithCopy(&tab->title, t);
         }
+    }
+    if (success && !docCommitted) {
+        TbRecordVisit(url, tab->title);
     }
     TbRedrawChrome(tab->tb);
     if (TbIsActiveTab(tab)) {
@@ -1536,6 +1650,9 @@ static void TbOpenPageAsDoc(TouchBrowser* tb) {
 static void TbDocumentTitleChanged(void* ctx, Str title) {
     auto* tab = (TbTab*)ctx;
     str::ReplaceWithCopy(&tab->title, title);
+    if (tab->load == TbTab::Load::Idle) {
+        TbTitleVisit(tab->committedUrl, title);
+    }
     TbRedrawChrome(tab->tb);
 }
 
@@ -1569,15 +1686,39 @@ static void TbOnHome(TouchBrowser* tb) {
         wv->Navigate(TouchBrowserHomeUrl());
     }
 }
-// "i": explain where documents opened from the browser end up
+static void TbOnReloadOrStop(TouchBrowser* tb) {
+    TbTab* t = TbActiveTab(tb);
+    if (!t || !t->webView) {
+        return;
+    }
+    if (t->load == TbTab::Load::Loading) {
+        t->webView->Stop();
+    } else {
+        t->webView->Reload();
+    }
+}
+// the padlock in the address field
+static void TbOnPageInfo(TouchBrowser* tb) {
+    TbTab* t = TbActiveTab(tb);
+    Str url = t ? t->url : Str();
+    if (!url) {
+        return;
+    }
+    bool secure = str::StartsWithI(url, StrL("https://"));
+    TempStr msg = fmt("%s\n\n%s", url,
+                      secure ? StrL("The connection to this site is secure (HTTPS).")
+                             : StrL("The connection to this site is not secure."));
+    MsgBox(tb->win ? tb->win->hwndFrame : nullptr, msg, StrL("Page info"), MB_OK | MB_ICONINFORMATION);
+}
+// explain where documents opened from the browser end up
 static void TbOnInfo(TouchBrowser* tb) {
     TempStr dir = TbDownloadsDirTemp();
     Str where = dir ? Str(dir) : StrL("(Downloads folder not found)");
     TempStr msg =
         fmt("Documents you open from the browser (PDF, EPUB, MOBI, CBZ, DjVu, XPS, CHM) are "
             "downloaded and saved to your Downloads folder:\n\n%s\n\n"
-            "They stay there until you delete them. Use the menu button next to this one and "
-            "choose 'Clean up downloaded files' to remove the ones SumatraPDF+ downloaded.",
+            "They stay there until you delete them. 'Clean up downloaded files' in the browser's "
+            "menu removes the ones SumatraPDF+ downloaded.",
             where);
     MsgBox(tb->win ? tb->win->hwndFrame : nullptr, msg, StrL("Downloads"), MB_OK | MB_ICONINFORMATION);
 }
@@ -1637,6 +1778,256 @@ static void TbSetHomePage(TouchBrowser* tb) {
     SaveSettings();
     MsgBox(tb->win ? tb->win->hwndFrame : nullptr, fmt("Home page set to:\n\n%s", url), StrL("Home page"),
            MB_OK | MB_ICONINFORMATION);
+}
+
+// --- visited pages -----------------------------------------------------------
+// What the address field suggests besides the favorites. Kept in a file of its
+// own next to the settings (one "when\tcount\turl\ttitle" line per page,
+// newest first), because it changes with every page opened.
+
+struct TbVisit {
+    i64 at = 0;
+    int count = 0;
+    Str url;
+    Str title;
+};
+
+constexpr int kTbMaxVisits = 400;
+static Vec<TbVisit> gTbVisits;
+static bool gTbVisitsLoaded = false;
+
+static TempStr TbVisitsPathTemp() {
+    return GetPathInAppDataDirTemp(StrL("browser-visited.txt"));
+}
+
+static void TbFreeVisit(TbVisit& v) {
+    str::Free(v.url);
+    str::Free(v.title);
+}
+
+static Str TbCutField(Str& rest, char sep) {
+    int idx = str::IndexOfChar(rest, sep);
+    if (idx < 0) {
+        Str all = rest;
+        rest = {};
+        return all;
+    }
+    Str field(rest.s, idx);
+    rest = Str(rest.s + idx + 1, len(rest) - idx - 1);
+    return field;
+}
+
+static void TbLoadVisits() {
+    if (gTbVisitsLoaded) {
+        return;
+    }
+    gTbVisitsLoaded = true;
+    Str data = file::ReadFile(TbVisitsPathTemp());
+    Str rest = data;
+    while (len(rest) > 0 && len(gTbVisits) < kTbMaxVisits) {
+        Str line = TbCutField(rest, '\n');
+        TbVisit v;
+        v.at = ParseInt64(TbCutField(line, '\t'));
+        v.count = std::max(1, ParseInt(TbCutField(line, '\t')));
+        Str url = TbCutField(line, '\t');
+        if (!str::StartsWithI(url, StrL("http"))) {
+            continue;
+        }
+        v.url = str::Dup(url);
+        v.title = str::Dup(line);
+        gTbVisits.Append(v);
+    }
+    str::Free(data);
+}
+
+static void TbSaveVisits() {
+    if (gForTesting) {
+        return; // a test run leaves the user's files alone, as with the settings
+    }
+    str::Builder sb;
+    for (TbVisit& v : gTbVisits) {
+        sb.Append(fmt("%lld\t%d\t", (long long)v.at, v.count));
+        sb.Append(v.url);
+        sb.AppendChar('\t');
+        for (int i = 0; i < len(v.title); i++) {
+            char c = v.title.s[i];
+            sb.AppendChar((u8)c < ' ' ? ' ' : c);
+        }
+        sb.AppendChar('\n');
+    }
+    file::WriteFile(TbVisitsPathTemp(), ToStrTemp(sb));
+}
+
+static int TbFindVisit(Str url) {
+    TempStr key = TouchBrowserAddressKeyTemp(url);
+    for (int i = 0; i < len(gTbVisits); i++) {
+        if (str::Eq(TouchBrowserAddressKeyTemp(gTbVisits[i].url), key)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void TbRecordVisit(Str url, Str title) {
+    if (!str::StartsWithI(url, StrL("http")) || TouchBrowserIsSearchResult(url)) {
+        return;
+    }
+    TbLoadVisits();
+    TbVisit v;
+    int idx = TbFindVisit(url);
+    if (idx >= 0) {
+        v = gTbVisits.PopAt(idx);
+    }
+    v.at = (i64)time(nullptr);
+    v.count++;
+    str::ReplaceWithCopy(&v.url, url);
+    if (!str::IsEmptyOrWhiteSpace(title)) {
+        str::ReplaceWithCopy(&v.title, title);
+    }
+    gTbVisits.InsertAt(0, v);
+    while (len(gTbVisits) > kTbMaxVisits) {
+        TbVisit last = gTbVisits.Pop();
+        TbFreeVisit(last);
+    }
+    TbSaveVisits();
+}
+
+// a page's title can arrive (or change) after its visit was counted
+static void TbTitleVisit(Str url, Str title) {
+    if (!url || str::IsEmptyOrWhiteSpace(title)) {
+        return;
+    }
+    TbLoadVisits();
+    int idx = TbFindVisit(url);
+    if (idx < 0 || str::Eq(gTbVisits[idx].title, title)) {
+        return;
+    }
+    str::ReplaceWithCopy(&gTbVisits[idx].title, title);
+    TbSaveVisits();
+}
+
+// --- site icons --------------------------------------------------------------
+// Each site's own icon by host, kept as a PNG next to the settings so the
+// favorites bar has its icons from the start. nullptr is remembered too: a host
+// is looked up on disk once, not on every paint.
+
+struct TbSiteIcon {
+    Str host;
+    Gdiplus::Bitmap* bmp = nullptr;
+};
+static Vec<TbSiteIcon> gTbSiteIcons;
+
+static TempStr TbSiteIconPathTemp(Str host) {
+    TempStr name = str::DupTemp(host);
+    for (int i = 0; i < len(name); i++) {
+        char c = name.s[i];
+        if (!str::IsAlNum(c) && c != '.' && c != '-') {
+            name.s[i] = '_';
+        }
+    }
+    TempStr dir = GetPathInAppDataDirTemp(StrL("browser-icons"));
+    return path::JoinTemp(dir, str::JoinTemp(name, StrL(".png")));
+}
+
+static Gdiplus::Bitmap* TbDecodeSiteIcon(Str png) {
+    if (len(png) == 0) {
+        return nullptr;
+    }
+    IStream* stream = SHCreateMemStream((const BYTE*)png.s, (UINT)len(png));
+    if (!stream) {
+        return nullptr;
+    }
+    Gdiplus::Bitmap* res = nullptr;
+    {
+        Gdiplus::Bitmap src(stream);
+        int dx = (int)src.GetWidth();
+        int dy = (int)src.GetHeight();
+        if (src.GetLastStatus() == Gdiplus::Ok && dx > 0 && dy > 0) {
+            // a copy of its own, so the stream doesn't have to be kept
+            res = new Gdiplus::Bitmap(dx, dy, PixelFormat32bppPARGB);
+            Gdiplus::Graphics g(res);
+            g.DrawImage(&src, 0, 0, dx, dy);
+        }
+    }
+    stream->Release();
+    return res;
+}
+
+static int TbFindSiteIcon(Str host) {
+    for (int i = 0; i < len(gTbSiteIcons); i++) {
+        if (str::EqI(gTbSiteIcons[i].host, host)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static Gdiplus::Bitmap* TbSiteIconFor(Str url) {
+    TempStr host = TbChipLabel(url);
+    if (!host) {
+        return nullptr;
+    }
+    int idx = TbFindSiteIcon(host);
+    if (idx >= 0) {
+        return gTbSiteIcons[idx].bmp;
+    }
+    TbSiteIcon icon;
+    icon.host = str::Dup(host);
+    Str png = file::ReadFile(TbSiteIconPathTemp(host));
+    icon.bmp = TbDecodeSiteIcon(png);
+    str::Free(png);
+    gTbSiteIcons.Append(icon);
+    return icon.bmp;
+}
+
+static void TbFaviconLoaded(Str pageUrl, Str png) {
+    TempStr host = TbChipLabel(pageUrl);
+    Gdiplus::Bitmap* bmp = host ? TbDecodeSiteIcon(png) : nullptr;
+    if (!bmp) {
+        return;
+    }
+    int idx = TbFindSiteIcon(host);
+    if (idx < 0) {
+        TbSiteIcon icon;
+        icon.host = str::Dup(host);
+        gTbSiteIcons.Append(icon);
+        idx = len(gTbSiteIcons) - 1;
+    }
+    delete gTbSiteIcons[idx].bmp;
+    gTbSiteIcons[idx].bmp = bmp;
+    if (!gForTesting) {
+        TempStr path = TbSiteIconPathTemp(host);
+        dir::CreateForFile(path);
+        file::WriteFile(path, png);
+    }
+    for (MainWindow* win : gWindows) {
+        if (win->touchBrowser) {
+            TbRedrawChrome(win->touchBrowser);
+        }
+    }
+}
+
+// the site's icon, or its first letter on a soft square until there is one
+static void TbDrawSiteIcon(HDC hdc, const Rect& box, Str url, int sizeDip) {
+    Gdiplus::Bitmap* bmp = TbSiteIconFor(url);
+    if (bmp) {
+        Gdiplus::Graphics g(hdc);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        g.DrawImage(bmp, Gdiplus::Rect(box.x, box.y, box.dx, box.dy));
+        return;
+    }
+    COLORREF bg, fg;
+    ThemeAccentSurfaceColors(&bg, &fg);
+    TbFillRounded(hdc, box, (float)box.dx / 4, bg);
+    TempStr host = TbChipLabel(url);
+    char letter[2] = {'?', 0};
+    if (len(host) > 0 && str::IsAlNum(host.s[0])) {
+        letter[0] = (char)toupper((u8)host.s[0]);
+    }
+    SetTextColor(hdc, fg);
+    HdcDrawText(hdc, Str(letter, 1), box, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX,
+                HdcGetUiFont(hdc, std::max(8, sizeDip * 6 / 10), FW_BOLD));
 }
 
 // --- favorites -------------------------------------------------------------
@@ -1820,6 +2211,7 @@ static Kind kindTbMenu = "tbMenu";
 static Kind kindTbFavMgr = "tbFavMgr";
 static Kind kindTbScrim = "tbScrim";
 static Kind kindTbChrome = "tbChrome";
+static Kind kindTbSuggest = "tbSuggest";
 
 static void TbAddDropShadow(HWND hwnd) {
     if (!hwnd) {
@@ -1930,6 +2322,16 @@ enum class TbFavPart {
     Delete
 };
 
+// the SDK only defines these for _WIN32_WINNT >= Windows 8
+#ifndef WM_POINTERUPDATE
+#define WM_POINTERUPDATE 0x0245
+#define WM_POINTERDOWN 0x0246
+#define WM_POINTERUP 0x0247
+#endif
+#ifndef WM_POINTERCAPTURECHANGED
+#define WM_POINTERCAPTURECHANGED 0x024C
+#endif
+
 struct TbFavMgrWnd : Wnd {
     TbFavMgrWnd();
     ~TbFavMgrWnd() override;
@@ -1972,6 +2374,8 @@ struct TbFavMgrWnd : Wnd {
     bool tracking = false;
     int scrollY = 0;
     HWND hwndEdit = nullptr;
+    // the finger dragging a row by its grip, 0 for none
+    UINT32 gripPointerId = 0;
     // row being renamed, or -1. `editClosing` keeps the EN_KILLFOCUS that
     // hiding the EDIT provokes from re-entering the commit.
     int editIdx = -1;
@@ -2042,7 +2446,7 @@ Rect TbFavMgrWnd::RowRect(int idx) const {
 Rect TbFavMgrWnd::BtnRect(int idx, TbFavPart part) const {
     Rect r = RowRect(idx);
     int pad = DpiScale(hwnd, kTbFavMgrRowPad);
-    int gap = DpiScale(hwnd, kTbFavMgrRowGap);
+    int gap = DpiScale(hwnd, kTbFavMgrBtnGap);
     int d = DpiScale(hwnd, kTbFavMgrBtnDx);
     int right = r.x + r.dx - pad;
     int y = r.y + (r.dy - d) / 2;
@@ -2066,7 +2470,7 @@ Rect TbFavMgrWnd::NameRect(int idx) const {
     int pad = DpiScale(hwnd, kTbFavMgrRowPad);
     int gap = DpiScale(hwnd, kTbFavMgrRowGap);
     int gripDx = DpiScale(hwnd, kTbFavMgrGripDx);
-    int x = r.x + pad + gripDx + gap;
+    int x = r.x + pad + gripDx + gap + DpiScale(hwnd, kTbFavMgrIconDx) + gap;
     Rect firstBtn = BtnRect(idx, TbFavPart::Rename);
     return {x, r.y, std::max(0, firstBtn.x - gap - x), r.dy};
 }
@@ -2172,8 +2576,8 @@ void TbFavMgrWnd::BeginRename(int idx) {
     }
     editIdx = idx;
     Rect r = NameRect(idx);
-    int inset = DpiScale(hwnd, 4);
-    MoveWindow(hwndEdit, r.x, r.y + inset, std::max(0, r.dx), std::max(0, r.dy - 2 * inset), TRUE);
+    int editDy = std::min(r.dy, FontDyPx(hwnd, tb->hFont) + DpiScale(hwnd, 6));
+    MoveWindow(hwndEdit, r.x, r.y + (r.dy - editDy) / 2, std::max(0, r.dx), editDy, TRUE);
     HwndSetText(hwndEdit, TbFavLabel(idx));
     ShowWindow(hwndEdit, SW_SHOW);
     SetFocus(hwndEdit);
@@ -2288,7 +2692,7 @@ void TbFavMgrWnd::OnPaint(HDC hdc, PAINTSTRUCT* ps) {
     if (n == 0) {
         Rect r = list;
         SetTextColor(hdc, ThemeWindowDarkerTextColor());
-        HdcDrawText(hdc, StrL("No favorites yet."), r,
+        HdcDrawText(hdc, StrL("No favorites yet. The star in the address field saves a page."), r,
                     DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
                     HdcGetUiFont(hdc, kTbFontUrl));
     } else {
@@ -2319,28 +2723,38 @@ void TbFavMgrWnd::OnPaint(HDC hdc, PAINTSTRUCT* ps) {
             Rect del = BtnRect(i, TbFavPart::Delete);
             float btnRadius = (float)DpiScale(hwnd, kTbFavMgrBtnRadius);
             auto btnBg = [&](TbFavPart part) {
+                // no plate until it is pointed at, so the list reads as names
                 bool hot = (i == hotIdx && hotPart == part);
-                return hot ? ThemeDisabledEdgeColor() : ThemeTouchSurfaceColor();
+                return hot ? ThemeDisabledEdgeColor() : kColorUnset;
             };
             bool canUp = i > 0;
             bool canDown = i < n - 1;
-            TbFillRounded(hdc, ren, btnRadius, btnBg(TbFavPart::Rename), ThemeEdgeColor());
-            TbFillRounded(hdc, up, btnRadius, btnBg(TbFavPart::Up), ThemeEdgeColor());
-            TbFillRounded(hdc, down, btnRadius, btnBg(TbFavPart::Down), ThemeEdgeColor());
-            TbFillRounded(hdc, del, btnRadius, btnBg(TbFavPart::Delete), ThemeEdgeColor());
-            TbDrawPencil(hdc, hwnd, ren, ThemeWindowDarkerTextColor());
+            TbFillRounded(hdc, ren, btnRadius, btnBg(TbFavPart::Rename));
+            TbFillRounded(hdc, up, btnRadius, btnBg(TbFavPart::Up));
+            TbFillRounded(hdc, down, btnRadius, btnBg(TbFavPart::Down));
+            TbFillRounded(hdc, del, btnRadius, btnBg(TbFavPart::Delete));
+            TbDrawGlyph(hdc, hwnd, ren, TbGlyph::Pencil, ThemeWindowDarkerTextColor(), 18);
             TbDrawChevron(hdc, hwnd, up, canUp ? ThemeWindowDarkerTextColor() : ThemeWindowTextDisabledColor(), true);
             TbDrawChevron(hdc, hwnd, down, canDown ? ThemeWindowDarkerTextColor() : ThemeWindowTextDisabledColor(),
                           false);
-            TbDrawTrash(hdc, hwnd, del, ThemeWindowLinkColor());
+            TbDrawGlyph(hdc, hwnd, del, TbGlyph::Trash, ThemeWindowDarkerTextColor(), 18);
+
+            int iconDx = DpiScale(hwnd, kTbFavMgrIconDx);
+            Rect icon{grip.x + gripDx + gap, r.y + (r.dy - iconDx) / 2, iconDx, iconDx};
+            TbDrawSiteIcon(hdc, icon, TbFavAt(i), kTbFavMgrIconDx);
 
             // the row being renamed shows the EDIT instead of its label
             if (i != editIdx) {
                 Rect name = NameRect(i);
+                int half = name.dy / 2;
+                uint flags = DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX;
                 SetTextColor(hdc, ThemeWindowTextColor());
-                HdcDrawText(hdc, TbFavLabel(i), name,
-                            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
-                            HdcGetUiFont(hdc, kTbFontUrl));
+                HdcDrawText(hdc, TbFavLabel(i), Rect{name.x, name.y, name.dx, half}, flags | DT_BOTTOM,
+                            HdcGetUiFont(hdc, kTbFontUrl, FW_MEDIUM));
+                SetTextColor(hdc, ThemeWindowDarkerTextColor());
+                HdcDrawText(hdc, TouchBrowserAddressKeyTemp(TbFavAt(i)),
+                            Rect{name.x, name.y + half + DpiScale(hwnd, 1), name.dx, half}, flags | DT_TOP,
+                            HdcGetUiFont(hdc, kTbFontMeta));
             }
         }
         // insertion marker: where the dragged row would land on mouse-up
@@ -2528,6 +2942,34 @@ LRESULT TbFavMgrWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         HwndInvalidate(hw, true);
         return 0;
     }
+    // A finger's drag is a pan gesture unless its whole contact is handled, so
+    // on the grip it is passed on as the mouse drag it stands for. Elsewhere a
+    // touch is left to arrive as mouse input, as it always has.
+    if (msg == WM_POINTERDOWN && gripPointerId == 0) {
+        Point pt = HwndScreenToClient(hw, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        int row = RowAt(pt);
+        if (row >= 0 && pt.x < NameRect(row).x) {
+            gripPointerId = LOWORD(wp);
+            SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
+            return 0;
+        }
+    }
+    if ((msg == WM_POINTERUPDATE || msg == WM_POINTERUP) && gripPointerId != 0 && LOWORD(wp) == gripPointerId) {
+        Point pt = HwndScreenToClient(hw, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        bool up = msg == WM_POINTERUP;
+        if (up) {
+            gripPointerId = 0;
+        }
+        SendMessageW(hw, up ? WM_LBUTTONUP : WM_MOUSEMOVE, up ? 0 : MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
+    if (msg == WM_POINTERCAPTURECHANGED && gripPointerId != 0) {
+        gripPointerId = 0;
+        if (GetCapture() == hw) {
+            ReleaseCapture();
+        }
+        return 0;
+    }
     if (msg == WM_CAPTURECHANGED) {
         pressedIdx = -1;
         pressedPart = TbFavPart::None;
@@ -2550,7 +2992,8 @@ LRESULT TbFavMgrWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     return WndProcDefault(hw, msg, wp, lp);
 }
 
-static void TbShowFavMgr(TouchBrowser* tb) {
+// renameIdx: the favorite to start renaming straight away, -1 for none
+static void TbShowFavMgr(TouchBrowser* tb, int renameIdx) {
     if (!tb->scrim) {
         auto* s = new TbScrimWnd();
         if (s->Create(tb)) {
@@ -2571,6 +3014,13 @@ static void TbShowFavMgr(TouchBrowser* tb) {
         tb->scrim->ShowOverFrame();
     }
     tb->favMgr->ShowAt();
+    if (renameIdx >= 0 && renameIdx < TbFavCount()) {
+        TbFavMgrWnd* m = tb->favMgr;
+        Rect list = m->ListRect();
+        Rect row = m->RowRect(renameIdx);
+        m->scrollY = std::clamp(row.y + row.dy - (list.y + list.dy), 0, m->MaxScrollY());
+        m->BeginRename(renameIdx);
+    }
 }
 
 static void TbHideFavMgr(TouchBrowser* tb) {
@@ -2592,23 +3042,62 @@ constexpr int kTbCmdInfo = 4;
 // the same setting, and the same panel, as the document's ... menu
 constexpr int kTbCmdNightLight = 5;
 constexpr int kTbCmdForgetLogin = 6;
+constexpr int kTbCmdForgetVisits = 7;
+// a favorite's own menu
+constexpr int kTbCmdFavNewTab = 8;
+constexpr int kTbCmdFavRename = 9;
+constexpr int kTbCmdFavRemove = 10;
 
 struct TbMenuItemDef {
     const char* label; // nullptr = separator
     int cmd;
+    TbGlyph glyph;
 };
 
 static const TbMenuItemDef gTbMenuItems[] = {
-    {"Manage favorites...", kTbCmdManageFavs},
-    {"Set this page as home page", kTbCmdSetHome},
-    {nullptr, kTbCmdNone},
-    {"Clean up downloaded files...", kTbCmdCleanup},
-    {"Where do downloads go?", kTbCmdInfo},
-    {nullptr, kTbCmdNone},
-    {"Forget saved password for this site", kTbCmdForgetLogin},
-    {"Night light...", kTbCmdNightLight},
+    {"Manage favorites...", kTbCmdManageFavs, TbGlyph::Star},
+    {"Set this page as home page", kTbCmdSetHome, TbGlyph::Home},
+    {nullptr, kTbCmdNone, TbGlyph::None},
+    {"Clean up downloaded files...", kTbCmdCleanup, TbGlyph::Trash},
+    {"Where do downloads go?", kTbCmdInfo, TbGlyph::Info},
+    {nullptr, kTbCmdNone, TbGlyph::None},
+    {"Forget visited sites...", kTbCmdForgetVisits, TbGlyph::History},
+    {"Forget saved password for this site", kTbCmdForgetLogin, TbGlyph::Lock},
+    {"Night light...", kTbCmdNightLight, TbGlyph::Moon},
 };
-constexpr int kTbMenuItemCount = (int)dimof(gTbMenuItems);
+
+static const TbMenuItemDef gTbFavMenuItems[] = {
+    {"Open in new tab", kTbCmdFavNewTab, TbGlyph::Plus},
+    {"Rename...", kTbCmdFavRename, TbGlyph::Pencil},
+    {"Remove", kTbCmdFavRemove, TbGlyph::Trash},
+    {nullptr, kTbCmdNone, TbGlyph::None},
+    {"Manage favorites...", kTbCmdManageFavs, TbGlyph::Star},
+};
+
+// what the address field learned from the pages opened; favorites stay
+static void TbForgetVisits(TouchBrowser* tb) {
+    HWND parent = tb->win ? tb->win->hwndFrame : nullptr;
+    int res = MsgBox(parent, StrL("Forget the sites you visited? The address field will only suggest favorites."),
+                     StrL("Forget visited sites"), MB_YESNO | MB_ICONQUESTION);
+    if (res != IDYES) {
+        return;
+    }
+    TbLoadVisits();
+    for (TbVisit& v : gTbVisits) {
+        // the icons of forgotten sites go too, unless a favorite uses it
+        TempStr host = TbChipLabel(v.url);
+        bool used = false;
+        for (int i = 0; i < TbFavCount() && !used; i++) {
+            used = str::EqI(TbChipLabel(TbFavAt(i)), host);
+        }
+        if (!used && host && !gForTesting) {
+            file::Delete(TbSiteIconPathTemp(host));
+        }
+        TbFreeVisit(v);
+    }
+    gTbVisits.Reset();
+    TbSaveVisits();
+}
 
 // A menu command may put up a modal MsgBox, and the fav manager takes over the
 // activation the closing menu just gave back, so commands run from the message
@@ -2617,11 +3106,13 @@ constexpr int kTbMenuItemCount = (int)dimof(gTbMenuItems);
 struct TbMenuCmdReq {
     MainWindow* win = nullptr;
     int cmd = kTbCmdNone;
+    int favIdx = -1; // the favorite the menu was opened on
 };
 
 static void TbRunMenuCmd(TbMenuCmdReq* req) {
     MainWindow* win = req->win;
     int cmd = req->cmd;
+    int favIdx = req->favIdx;
     delete req;
     if (!IsMainWindowValid(win) || !win->touchBrowser) {
         return;
@@ -2646,6 +3137,20 @@ static void TbRunMenuCmd(TbMenuCmdReq* req) {
         case kTbCmdForgetLogin:
             TbForgetLogin(tb);
             break;
+        case kTbCmdForgetVisits:
+            TbForgetVisits(tb);
+            break;
+        case kTbCmdFavNewTab:
+            if (Str url = TbFavAt(favIdx)) {
+                TbRequestNewTab(win, url);
+            }
+            break;
+        case kTbCmdFavRename:
+            TbShowFavMgr(tb, favIdx);
+            break;
+        case kTbCmdFavRemove:
+            TbFavDelete(tb, favIdx);
+            break;
         default:
             break;
     }
@@ -2665,6 +3170,13 @@ struct TbMenuWnd : Wnd {
     int WantedDx() const;
 
     TouchBrowser* tb = nullptr;
+    // what it shows now: the browser's menu, or a favorite's
+    const TbMenuItemDef* items = gTbMenuItems;
+    int nItems = (int)dimof(gTbMenuItems);
+    int favIdx = -1;
+    // screen rect it drops down from, and whether it lines up with its left edge
+    Rect anchor;
+    bool alignLeft = false;
     int hotIdx = -1;
     int pressedIdx = -1;
     bool tracking = false;
@@ -2699,15 +3211,15 @@ Rect TbMenuWnd::ItemRect(int idx) const {
     int dx = HwndClientRect(hwnd).dx;
     int y = pad;
     for (int i = 0; i < idx; i++) {
-        y += gTbMenuItems[i].label ? rowDy : sepDy;
+        y += items[i].label ? rowDy : sepDy;
     }
-    int dy = gTbMenuItems[idx].label ? rowDy : sepDy;
+    int dy = items[idx].label ? rowDy : sepDy;
     return {pad, y, std::max(0, dx - 2 * pad), dy};
 }
 
 int TbMenuWnd::TotalDy() const {
     int pad = DpiScale(hwnd, kTbMenuPad);
-    Rect last = ItemRect(kTbMenuItemCount - 1);
+    Rect last = ItemRect(nItems - 1);
     return last.y + last.dy + pad;
 }
 
@@ -2717,21 +3229,22 @@ int TbMenuWnd::WantedDx() const {
     HDC hdc = GetDC(hwnd);
     HFONT font = HdcGetUiFont(hdc, kTbFontMenu, FW_MEDIUM);
     int textDx = 0;
-    for (int i = 0; i < kTbMenuItemCount; i++) {
-        if (!gTbMenuItems[i].label) {
+    for (int i = 0; i < nItems; i++) {
+        if (!items[i].label) {
             continue;
         }
-        Size sz = HdcMeasureText(hdc, Str(gTbMenuItems[i].label), DT_SINGLELINE | DT_NOPREFIX, font);
+        Size sz = HdcMeasureText(hdc, Str(items[i].label), DT_SINGLELINE | DT_NOPREFIX, font);
         textDx = std::max(textDx, sz.dx);
     }
     ReleaseDC(hwnd, hdc);
-    int want = textDx + 2 * DpiScale(hwnd, kTbMenuPad) + 2 * DpiScale(hwnd, kTbMenuItemPadX);
+    int want = textDx + 2 * DpiScale(hwnd, kTbMenuPad) + 2 * DpiScale(hwnd, kTbMenuItemPadX) +
+               DpiScale(hwnd, kTbMenuIconDx) + DpiScale(hwnd, kTbMenuIconGap) + DpiScale(hwnd, 20);
     return std::clamp(want, DpiScale(hwnd, kTbMenuMinDx), DpiScale(hwnd, kTbMenuDx));
 }
 
 int TbMenuWnd::ItemAt(Point pt) const {
-    for (int i = 0; i < kTbMenuItemCount; i++) {
-        if (gTbMenuItems[i].label && ItemRect(i).Contains(pt)) {
+    for (int i = 0; i < nItems; i++) {
+        if (items[i].label && ItemRect(i).Contains(pt)) {
             return i;
         }
     }
@@ -2753,9 +3266,9 @@ void TbMenuWnd::ShowAt() {
     // TotalDy reads the client width only for the item rects' dx, so it is safe
     // to compute before the window has its final size
     int dy = TotalDy();
-    // top-aligned under the button, right-aligned to it
-    Rect ar = TbMenuAnchorScreenRect(tb);
-    int x = ar.x + ar.dx - dx;
+    // under what it belongs to
+    Rect ar = anchor;
+    int x = alignLeft ? ar.x : ar.x + ar.dx - dx;
     int y = ar.y + ar.dy + DpiScale(hwnd, 4);
 
     MONITORINFO mi{};
@@ -2784,9 +3297,9 @@ void TbMenuWnd::OnPaint(HDC hdc, PAINTSTRUCT* ps) {
     }
     float radius = (float)DpiScale(hwnd, kTbMenuItemRadius);
     int itemPadX = DpiScale(hwnd, kTbMenuItemPadX);
-    for (int i = 0; i < kTbMenuItemCount; i++) {
+    for (int i = 0; i < nItems; i++) {
         Rect r = ItemRect(i);
-        if (!gTbMenuItems[i].label) {
+        if (!items[i].label) {
             int y = r.y + r.dy / 2;
             HdcFillRect(hdc, Rect{r.x + DpiScale(hwnd, 8), y, std::max(0, r.dx - DpiScale(hwnd, 16)), 1},
                         ThemeEdgeColor());
@@ -2798,12 +3311,18 @@ void TbMenuWnd::OnPaint(HDC hdc, PAINTSTRUCT* ps) {
         Rect text = r;
         text.x += itemPadX;
         text.dx = std::max(0, text.dx - 2 * itemPadX);
+        int iconDx = DpiScale(hwnd, kTbMenuIconDx);
+        TbDrawGlyph(hdc, hwnd, Rect{text.x, text.y, iconDx, text.dy}, items[i].glyph, ThemeWindowDarkerTextColor(),
+                    kTbMenuIconDx);
+        int shift = iconDx + DpiScale(hwnd, kTbMenuIconGap);
+        text.x += shift;
+        text.dx = std::max(0, text.dx - shift);
         SetTextColor(hdc, ThemeWindowTextColor());
-        HdcDrawText(hdc, Str(gTbMenuItems[i].label), text,
+        HdcDrawText(hdc, Str(items[i].label), text,
                     DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
                     HdcGetUiFont(hdc, kTbFontMenu, FW_MEDIUM));
         // ticked while it is on, as in the document's menu
-        if (gTbMenuItems[i].cmd == kTbCmdNightLight && gGlobalPrefs->nightLight) {
+        if (items[i].cmd == kTbCmdNightLight && gGlobalPrefs->nightLight) {
             SetTextColor(hdc, ThemeWindowLinkColor());
             HdcDrawText(hdc, StrL("\xE2\x9C\x93"), text, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX,
                         HdcGetUiFont(hdc, kTbFontMenu, FW_SEMIBOLD));
@@ -2857,7 +3376,8 @@ LRESULT TbMenuWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         Hide();
         auto* req = new TbMenuCmdReq();
         req->win = tb->win;
-        req->cmd = gTbMenuItems[idx].cmd;
+        req->cmd = items[idx].cmd;
+        req->favIdx = favIdx;
         uitask::Post(MkFunc0<TbMenuCmdReq>(TbRunMenuCmd, req), "TbRunMenuCmd");
         return 0;
     }
@@ -2872,17 +3392,270 @@ LRESULT TbMenuWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     return WndProcDefault(hw, msg, wp, lp);
 }
 
-// the "..." overflow button
-static void TbShowMenu(TouchBrowser* tb) {
+static TbMenuWnd* TbEnsureMenu(TouchBrowser* tb) {
     if (!tb->menuWnd) {
         auto* w = new TbMenuWnd();
         if (!w->Create(tb)) {
             delete w;
-            return;
+            return nullptr;
         }
         tb->menuWnd = w;
     }
-    tb->menuWnd->ShowAt();
+    return tb->menuWnd;
+}
+
+// the "..." overflow button
+static void TbShowMenu(TouchBrowser* tb) {
+    TbMenuWnd* m = TbEnsureMenu(tb);
+    if (!m) {
+        return;
+    }
+    m->items = gTbMenuItems;
+    m->nItems = (int)dimof(gTbMenuItems);
+    m->favIdx = -1;
+    m->anchor = TbMenuAnchorScreenRect(tb);
+    m->alignLeft = false;
+    m->ShowAt();
+}
+
+// right-click on a favorite, or a finger held on it
+static void TbShowFavMenu(TouchBrowser* tb, int idx, const Rect& anchor) {
+    TbMenuWnd* m = TbEnsureMenu(tb);
+    if (!m || idx < 0 || idx >= TbFavCount()) {
+        return;
+    }
+    m->items = gTbFavMenuItems;
+    m->nItems = (int)dimof(gTbFavMenuItems);
+    m->favIdx = idx;
+    m->anchor = anchor;
+    m->alignLeft = true;
+    m->ShowAt();
+}
+
+// --- the address field's suggestions -----------------------------------------
+// A list under the field with the favorites and visited pages that fit what has
+// been typed. A window of its own, since WebView2 covers anything drawn in the
+// frame, and never activated, so the caret stays in the field.
+
+struct TbSuggestion {
+    Str url;
+    Str title;
+    bool isFav = false;
+    int rank = 0;
+    int count = 0;
+    i64 at = 0;
+};
+
+struct TbSuggestWnd : Wnd {
+    TbSuggestWnd();
+    ~TbSuggestWnd() override;
+    bool Create(TouchBrowser*);
+    void SetItems(Str typed);
+    bool Place(bool show);
+    void Hide();
+    void Pick(int idx);
+    Rect RowRect(int idx) const;
+    int RowAt(Point pt) const;
+    void OnPaint(HDC, PAINTSTRUCT*) override;
+    LRESULT WndProc(HWND, UINT, WPARAM, LPARAM) override;
+
+    TouchBrowser* tb = nullptr;
+    Vec<TbSuggestion> items;
+    // the row the arrow keys or the pointer are on; Enter opens it
+    int selIdx = -1;
+    Rect placed;
+};
+
+TbSuggestWnd::TbSuggestWnd() {
+    kind = kindTbSuggest;
+}
+
+static void TbFreeSuggestions(Vec<TbSuggestion>& v) {
+    for (TbSuggestion& it : v) {
+        str::Free(it.url);
+        str::Free(it.title);
+    }
+    v.Reset();
+}
+
+TbSuggestWnd::~TbSuggestWnd() {
+    TbFreeSuggestions(items);
+}
+
+bool TbSuggestWnd::Create(TouchBrowser* browser) {
+    tb = browser;
+    CreateCustomArgs args;
+    args.className = L"SumatraTouchBrowserSuggest";
+    args.visible = false;
+    args.style = WS_POPUP;
+    args.exStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    args.pos = {0, 0, 10, 10};
+    args.bgColor = ThemeWindowControlBackgroundColor();
+    CreateCustom(args);
+    if (!hwnd) {
+        return false;
+    }
+    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, (LONG_PTR)tb->win->hwndFrame);
+    TbAddDropShadow(hwnd);
+    return true;
+}
+
+// best first: how well it fits, then favorites, then the most opened and newest
+static int TbCmpSuggestions(const TbSuggestion* a, const TbSuggestion* b) {
+    if (a->rank != b->rank) {
+        return a->rank - b->rank;
+    }
+    if (a->isFav != b->isFav) {
+        return a->isFav ? -1 : 1;
+    }
+    if (a->count != b->count) {
+        return b->count - a->count;
+    }
+    return a->at == b->at ? 0 : (a->at > b->at ? -1 : 1);
+}
+
+void TbSuggestWnd::SetItems(Str typed) {
+    TbFreeSuggestions(items);
+    selIdx = -1;
+    if (str::IsEmptyOrWhiteSpace(typed)) {
+        return;
+    }
+    TbLoadVisits();
+    StrVec favKeys;
+    for (int i = 0; i < TbFavCount(); i++) {
+        Str url = TbFavAt(i);
+        TempStr label = TbFavLabel(i);
+        TempStr key = TouchBrowserAddressKeyTemp(url);
+        if (favKeys.Find(key) >= 0) {
+            continue;
+        }
+        favKeys.Append(key);
+        TbSuggestion it;
+        it.rank = TouchBrowserSuggestRank(typed, label, url);
+        if (it.rank < 0) {
+            continue;
+        }
+        it.url = str::Dup(url);
+        it.title = str::Dup(label);
+        it.isFav = true;
+        int visit = TbFindVisit(url);
+        if (visit >= 0) {
+            it.count = gTbVisits[visit].count;
+            it.at = gTbVisits[visit].at;
+        }
+        items.Append(it);
+    }
+    for (TbVisit& v : gTbVisits) {
+        TbSuggestion it;
+        it.rank = TouchBrowserSuggestRank(typed, v.title, v.url);
+        TempStr key = TouchBrowserAddressKeyTemp(v.url);
+        if (it.rank < 0 || favKeys.Find(key) >= 0) {
+            continue;
+        }
+        it.url = str::Dup(v.url);
+        it.title = str::Dup(str::IsEmptyOrWhiteSpace(v.title) ? Str(key) : v.title);
+        it.count = v.count;
+        it.at = v.at;
+        items.Append(it);
+    }
+    VecSort(items, TbCmpSuggestions);
+    while (len(items) > kTbSuggestMax) {
+        TbSuggestion last = items.Pop();
+        str::Free(last.url);
+        str::Free(last.title);
+    }
+}
+
+Rect TbSuggestWnd::RowRect(int idx) const {
+    int pad = DpiScale(hwnd, kTbSuggestPad);
+    int dy = DpiScale(hwnd, kTbSuggestRowDy);
+    return {pad, pad + idx * dy, std::max(0, HwndClientRect(hwnd).dx - 2 * pad), dy};
+}
+
+int TbSuggestWnd::RowAt(Point pt) const {
+    for (int i = 0; i < len(items); i++) {
+        if (RowRect(i).Contains(pt)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void TbSuggestWnd::Hide() {
+    if (!hwnd || !IsWindowVisible(hwnd)) {
+        return;
+    }
+    KillTimer(hwnd, kTbSuggestTimerId);
+    ShowWindow(hwnd, SW_HIDE);
+    selIdx = -1;
+    placed = {};
+}
+
+void TbSuggestWnd::OnPaint(HDC hdc, PAINTSTRUCT*) {
+    Rect rc = HwndClientRect(hwnd);
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.dx, rc.dy);
+    HGDIOBJ prev = SelectObject(mem, bmp);
+    HdcFillRect(mem, rc, ThemeWindowControlBackgroundColor());
+    SetBkMode(mem, TRANSPARENT);
+    TbFillRounded(mem, rc, (float)DpiScale(hwnd, kTbSuggestRadius), kColorUnset, ThemeEdgeColor());
+    int padX = DpiScale(hwnd, 10);
+    int iconDx = DpiScale(hwnd, kTbSuggestIconDx);
+    int markDx = DpiScale(hwnd, 18);
+    int gap = DpiScale(hwnd, 12);
+    for (int i = 0; i < len(items); i++) {
+        TbSuggestion& it = items[i];
+        Rect r = RowRect(i);
+        if (i == selIdx) {
+            TbFillRounded(mem, r, (float)DpiScale(hwnd, 8), ThemeHotBackgroundColor());
+        }
+        TbDrawSiteIcon(mem, Rect{r.x + padX, r.y + (r.dy - iconDx) / 2, iconDx, iconDx}, it.url, kTbSuggestIconDx);
+        Rect mark{r.x + r.dx - padX - markDx, r.y, markDx, r.dy};
+        TbDrawGlyph(mem, hwnd, mark, it.isFav ? TbGlyph::StarFilled : TbGlyph::History,
+                    it.isFav ? ThemeWindowLinkColor() : ThemeWindowDarkerTextColor(), 18);
+        int x = r.x + padX + iconDx + gap;
+        int dx = std::max(0, mark.x - gap - x);
+        uint flags = DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX;
+        SetTextColor(mem, ThemeWindowTextColor());
+        HdcDrawText(mem, it.title, Rect{x, r.y, dx, r.dy / 2}, flags | DT_BOTTOM,
+                    HdcGetUiFont(mem, kTbFontUrl, FW_MEDIUM));
+        SetTextColor(mem, ThemeWindowDarkerTextColor());
+        HdcDrawText(mem, TouchBrowserAddressKeyTemp(it.url), Rect{x, r.y + r.dy / 2 + DpiScale(hwnd, 1), dx, r.dy / 2},
+                    flags | DT_TOP, HdcGetUiFont(mem, kTbFontMeta));
+    }
+    BitBlt(hdc, 0, 0, rc.dx, rc.dy, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, prev);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+LRESULT TbSuggestWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) {
+        return TRUE;
+    }
+    if (msg == WM_MOUSEACTIVATE) {
+        return MA_NOACTIVATE; // the caret stays in the address field
+    }
+    if (msg == WM_TIMER && wp == kTbSuggestTimerId) {
+        // follows the window it belongs to, and goes when the field is left
+        if (!Place(false)) {
+            Hide();
+        }
+        return 0;
+    }
+    if (msg == WM_MOUSEMOVE) {
+        int idx = RowAt(Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (idx >= 0 && idx != selIdx) {
+            selIdx = idx;
+            HwndInvalidate(hw, false);
+        }
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP) {
+        Pick(RowAt(Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}));
+        return 0;
+    }
+    return WndProcDefault(hw, msg, wp, lp);
 }
 
 // --- the browser chrome ----------------------------------------------------
@@ -2913,6 +3686,7 @@ enum class TbPart {
     Fav,
     Back,
     Fwd,
+    Reload,
     Home,
     OpenDoc,
     SaveLogin,
@@ -2975,14 +3749,14 @@ struct TbChromeWnd : Wnd {
     HBRUSH urlBrush = nullptr;
     COLORREF urlBrushColor = kColorUnset;
     Tooltip* tooltip = nullptr;
-    bool tooltipUp = false;
+    TbHit tooltipHit; // what the tooltip is about
 
     // layout, in client coords (already offset by the rows' scroll)
     Rect tabsRow, favRow, navRow;
     Vec<Rect> tabRects;
     Vec<Rect> tabCloseRects;
     Vec<Rect> favRects;
-    Rect newTabRect, backRect, fwdRect, homeRect, urlRect, favBtnRect, infoRect, menuRect;
+    Rect newTabRect, backRect, fwdRect, reloadRect, homeRect, urlRect, favBtnRect, infoRect, menuRect;
     // only laid out (non-empty) while the active tab is showing a document
     Rect openDocRect;
     // only laid out while the active tab has a sign-in to offer saving
@@ -2998,20 +3772,33 @@ struct TbChromeWnd : Wnd {
     TbHit hot;
     TbHit pressed;
 
-    // Press a tab and drag it sideways to move it: it follows the finger (or
-    // mouse) and the tabs it passes slide over to show where it will land.
-    int dragTab = -1;
+    // Press a tab or a favorite and drag it sideways to move it: it follows the
+    // finger (or mouse) and the ones it passes slide over to show where it will
+    // land. A mouse drags straight away. A finger that slides scrolls the row;
+    // one that rests on the item first (kTouchHoldToDragMs) picks it up.
+    TbPart dragPart = TbPart::None; // Tab or Fav while one is pressed
+    int dragIdx = -1;
     int dragStartX = 0;
-    bool tabDragging = false;
+    bool isDragging = false;
     int dragDx = 0;
-    // the touch contact pressing a tab, 0 for the mouse
+    // the touch contact pressing it, 0 for the mouse
     UINT32 dragPointerId = 0;
-    void TabPressStart(int tabIdx, Point pt);
-    void TabPressMove(Point pt);
-    bool TabPressEnd(); // true when it was a drag, not a tap
-    void TabPressCancel();
-    int TabDragTarget() const;
-    int TabDrawOffset(int i) const;
+    bool touchHeld = false;
+    bool touchPanning = false;
+    int panStartScroll = 0;
+    const Vec<Rect>& DragRects() const;
+    void PressStart(const TbHit& hit, Point pt);
+    void PressMove(Point pt);
+    bool PressEnd(); // true when it was a drag or a scroll, not a tap
+    void PressCancel();
+    int DragTarget() const;
+    int DrawOffset(TbPart part, int i) const;
+    void ShowFavMenuAt(int idx);
+
+    // the tab whose address the field shows, and whether we are the one
+    // changing its text (which is not typing)
+    TbTab* urlTab = nullptr;
+    bool settingUrlText = false;
 
     AnimTimer progTimer;
     AnimTimer spinTimer;
@@ -3040,14 +3827,6 @@ struct TbChromeWnd : Wnd {
 };
 
 // Enter in the address field navigates to URLs and searches Google for text.
-// the SDK only defines these for _WIN32_WINNT >= Windows 8
-#ifndef WM_POINTERDOWN
-#define WM_POINTERDOWN 0x0246
-#endif
-#ifndef WM_POINTERUP
-#define WM_POINTERUP 0x0247
-#endif
-
 static LRESULT CALLBACK TbUrlEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
     auto* tb = (TouchBrowser*)ref;
     // Taking focus selects the whole address, and the click that brought focus
@@ -3058,12 +3837,22 @@ static LRESULT CALLBACK TbUrlEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         SendMessageW(hwnd, EM_SETSEL, 0, -1);
         if (tb) {
             tb->urlSelectOnClick = true;
+            TbRedrawChrome(tb);
         }
         return res;
     }
     if (msg == WM_KILLFOCUS && tb) {
         tb->urlSelectOnClick = false;
         tb->urlSwallowPointerUp = false;
+        TbHideSuggestions(tb);
+        TbRedrawChrome(tb); // the field's focus outline
+    }
+    if (msg == WM_KEYDOWN && tb && TbSuggestKey(tb, wp)) {
+        return 0;
+    }
+    // the key that was handled above also arrives as a character
+    if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+        return 0;
     }
     // A finger or pen tap reaches the EDIT as WM_POINTER messages, which the
     // control handles itself (it places the caret when the finger lifts)
@@ -3111,7 +3900,12 @@ static LRESULT CALLBACK TbUrlEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             if (TbTab* t = TbActiveTab(tb)) {
                 str::ReplaceWithCopy(&t->typedFallback, guessed ? Str(txt) : Str());
             }
+            // what is in the field is the page's address again, not typing, and
+            // the keyboard goes to the page, as in every browser
+            SendMessageW(hwnd, EM_SETMODIFY, FALSE, 0);
+            TbHideSuggestions(tb);
             wv->Navigate(url);
+            wv->Focus();
         }
         return 0;
     }
@@ -3449,8 +4243,18 @@ void TbChromeWnd::SyncUrlText() {
         return;
     }
     TbTab* t = TbActiveTab(tb);
+    // a page that is still loading (or redirects) must not wipe out what is
+    // being typed over its address
+    bool typing = GetFocus() == hwndUrl && SendMessageW(hwndUrl, EM_GETMODIFY, 0, 0);
+    if (typing && t == urlTab) {
+        return;
+    }
+    urlTab = t;
     Str url = t ? t->url : Str();
+    settingUrlText = true;
     HwndSetText(hwndUrl, url ? url : StrL(""));
+    settingUrlText = false;
+    TbHideSuggestions(tb);
 }
 
 void TbChromeWnd::Layout(HDC hdc) {
@@ -3459,7 +4263,7 @@ void TbChromeWnd::Layout(HDC hdc) {
     tabCloseRects.Reset();
     favRects.Reset();
     newTabRect = {};
-    backRect = fwdRect = homeRect = urlRect = favBtnRect = infoRect = menuRect = {};
+    backRect = fwdRect = reloadRect = homeRect = urlRect = favBtnRect = infoRect = menuRect = {};
     openDocRect = {};
     if (rc.dx <= 0 || rc.dy <= 0) {
         return;
@@ -3510,19 +4314,23 @@ void TbChromeWnd::Layout(HDC hdc) {
         newTabRect = {x, tabsRow.dy - 1 - newDx, newDx, newDx};
     }
 
-    // --- favorites bar: plain accent-coloured text, no chrome
+    // --- favorites bar: the site's icon and the favorite's name
     if (hasFavs) {
         int padX = DpiScale(hwnd, kTbFavPadX);
         int gap = DpiScale(hwnd, kTbFavGap);
+        int chipDy = DpiScale(hwnd, kTbFavChipDy);
+        int chipMaxDx = DpiScale(hwnd, kTbFavChipMaxDx);
+        int around = 2 * DpiScale(hwnd, kTbFavChipPadX) + DpiScale(hwnd, kTbFavIconDx) + DpiScale(hwnd, kTbFavIconGap);
         int n = TbFavCount();
         int x = padX - favScrollX;
-        int total = padX;
+        int total = 2 * padX;
         for (int i = 0; i < n; i++) {
             TempStr label = TbFavLabel(i);
             Size sz = HdcMeasureText(hdc, label, DT_SINGLELINE | DT_NOPREFIX, fontFav);
-            favRects.Append(Rect{x, favRow.y, sz.dx, favRow.dy});
-            x += sz.dx + gap;
-            total += sz.dx + gap;
+            int dx = std::min(chipMaxDx, sz.dx + around);
+            favRects.Append(Rect{x, favRow.y + (favRow.dy - 1 - chipDy) / 2, dx, chipDy});
+            x += dx + gap;
+            total += dx + gap;
         }
         favContentDx = total;
         int maxScroll = std::max(0, favContentDx - rc.dx);
@@ -3552,30 +4360,27 @@ void TbChromeWnd::Layout(HDC hdc) {
             Size sz = HdcMeasureText(hdc, s, DT_SINGLELINE | DT_NOPREFIX, fontBtn);
             return Rect{x, btnY, sz.dx + 2 * btnPadX, btnDy};
         };
+        int iconGap = DpiScale(hwnd, kTbNavIconGap);
+        int iconY = navRow.y + (navRow.dy - iconDx) / 2;
         int x = padX;
-        backRect = textBtn(StrL("Back"), x);
-        x += backRect.dx + gap;
-        fwdRect = textBtn(StrL("Fwd"), x);
-        x += fwdRect.dx + gap;
-        homeRect = textBtn(StrL("Home"), x);
-        x += homeRect.dx + gap;
+        for (Rect* r : {&backRect, &fwdRect, &reloadRect, &homeRect}) {
+            *r = {x, iconY, iconDx, iconDx};
+            x += iconDx + iconGap;
+        }
+        x += gap - iconGap;
 
         int right = rc.dx - padX;
-        menuRect = {right - iconDx, btnY, iconDx, iconDx};
-        infoRect = {menuRect.x - gap - iconDx, btnY, iconDx, iconDx};
-        Size favSz = HdcMeasureText(hdc, StrL("Favorite"), DT_SINGLELINE | DT_NOPREFIX, fontBtn);
-        int favBtnDx = favSz.dx + 2 * btnPadX;
-        favBtnRect = {infoRect.x - gap - favBtnDx, btnY, favBtnDx, btnDy};
+        menuRect = {right - iconDx, iconY, iconDx, iconDx};
 
         // "Open in SumatraPDF" only exists while the page really is a document,
         // and takes its width out of the URL field
-        int leftOfUrl = favBtnRect.x;
+        int leftOfUrl = menuRect.x;
         TbTab* act = TbActiveTab(tb);
         openDocRect = {};
         if (act && act->isDocPage) {
             Size sz = HdcMeasureText(hdc, StrL(kTbOpenDocLabel), DT_SINGLELINE | DT_NOPREFIX, fontBtn);
             int dx = sz.dx + 2 * btnPadX;
-            openDocRect = {favBtnRect.x - gap - dx, btnY, dx, btnDy};
+            openDocRect = {leftOfUrl - gap - dx, btnY, dx, btnDy};
             leftOfUrl = openDocRect.x;
         }
         // "Save password for <site>" + "Never" + "Not now" while a sign-in
@@ -3601,6 +4406,12 @@ void TbChromeWnd::Layout(HDC hdc) {
         int urlX = x;
         int urlDx = std::max(0, leftOfUrl - gap - urlX);
         urlRect = {urlX, navRow.y + (navRow.dy - urlDy) / 2, urlDx, urlDy};
+        // the padlock and the favorite star sit inside the field's two ends
+        int inset = DpiScale(hwnd, kTbUrlInset);
+        int inDx = DpiScale(hwnd, kTbUrlBtnDx);
+        int inY = urlRect.y + (urlRect.dy - inDx) / 2;
+        infoRect = {urlRect.x + inset, inY, inDx, inDx};
+        favBtnRect = {urlRect.x + urlRect.dx - inset - inDx, inY, inDx, inDx};
     }
 
     // the EDIT itself sits inside the drawn URL pill
@@ -3610,12 +4421,13 @@ void TbChromeWnd::Layout(HDC hdc) {
             urlFont = wantFont;
             SendMessageW(hwndUrl, WM_SETFONT, (WPARAM)urlFont, TRUE);
         }
-        int padX = DpiScale(hwnd, kTbUrlPadX);
+        int textGap = DpiScale(hwnd, kTbUrlTextGap);
+        int editX = infoRect.x + infoRect.dx + textGap;
         int editDy = FontDyPx(hwnd, urlFont);
         if (editDy <= 0 || editDy > urlRect.dy) {
             editDy = urlRect.dy;
         }
-        Rect r{urlRect.x + padX, urlRect.y + (urlRect.dy - editDy) / 2, std::max(0, urlRect.dx - 2 * padX), editDy};
+        Rect r{editX, urlRect.y + (urlRect.dy - editDy) / 2, std::max(0, favBtnRect.x - textGap - editX), editDy};
         // guard against re-entering WM_PAINT from a MoveWindow that changes nothing
         if (r != editRect) {
             editRect = r;
@@ -3671,13 +4483,14 @@ void TbChromeWnd::Draw(HDC hdc) {
         int innerGap = DpiScale(hwnd, kTbTabInnerGap);
         HFONT fontActive = HdcGetUiFont(hdc, kTbFontTab, FW_SEMIBOLD);
         HFONT fontIdle = HdcGetUiFont(hdc, kTbFontTab);
+        bool tabLifted = isDragging && dragPart == TbPart::Tab;
         auto drawTab = [&](int i) {
-            int off = TabDrawOffset(i);
+            int off = DrawOffset(TbPart::Tab, i);
             Rect r = tabRects[i];
             r.x += off;
             bool isActive = (i == tb->activeTab);
-            bool isHot = !tabDragging && (hot.part == TbPart::Tab && hot.idx == i);
-            bool isLifted = tabDragging && i == dragTab;
+            bool isHot = !isDragging && (hot.part == TbPart::Tab && hot.idx == i);
+            bool isLifted = tabLifted && i == dragIdx;
             Rect fillR = r;
             if (isActive) {
                 // one pixel taller, so its body covers the row's bottom border
@@ -3695,23 +4508,27 @@ void TbChromeWnd::Draw(HDC hdc) {
                 int sd = DpiScale(hwnd, kTbSpinnerDx);
                 DrawSpinner(hdc, Rect{labelX, r.y + (r.dy - sd) / 2, sd, sd});
                 labelX += sd + innerGap;
+            } else if (tb->tabs[i]->url) {
+                int sd = DpiScale(hwnd, kTbTabIconDx);
+                TbDrawSiteIcon(hdc, Rect{labelX, r.y + (r.dy - sd) / 2, sd, sd}, tb->tabs[i]->url, kTbTabIconDx);
+                labelX += sd + innerGap;
             }
             Rect label{labelX, r.y, std::max(0, close.x - innerGap - labelX), r.dy};
             SetTextColor(hdc, text);
             HdcDrawText(hdc, TbTabLabel(tb->tabs[i]), label,
                         DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
                         isActive ? fontActive : fontIdle);
-            bool closeHot = !tabDragging && (hot.part == TbPart::TabClose && hot.idx == i);
+            bool closeHot = !isDragging && (hot.part == TbPart::TabClose && hot.idx == i);
             TbDrawCloseGlyph(hdc, hwnd, close, muted, closeHot ? ThemeEdgeColor() : kColorUnset);
         };
         for (int i = 0; i < len(tabRects); i++) {
-            if (!tabDragging || i != dragTab) {
+            if (!tabLifted || i != dragIdx) {
                 drawTab(i);
             }
         }
-        if (tabDragging && dragTab >= 0 && dragTab < len(tabRects)) {
+        if (tabLifted && dragIdx >= 0 && dragIdx < len(tabRects)) {
             // last, so it passes over the tabs it is dragged across
-            drawTab(dragTab);
+            drawTab(dragIdx);
         }
         bool newHot = (hot.part == TbPart::NewTab);
         if (newHot) {
@@ -3721,22 +4538,44 @@ void TbChromeWnd::Draw(HDC hdc) {
         RestoreDC(hdc, saved);
     }
 
-    // --- row 2: favorites bar (plain accent text, no pills)
+    // --- row 2: favorites bar
     if (favRow.dy > 0) {
         int saved = SaveDC(hdc);
         IntersectClipRect(hdc, favRow.x, favRow.y, favRow.x + favRow.dx, favRow.y + favRow.dy);
         HdcFillRect(hdc, Rect{favRow.x, favRow.y + favRow.dy - 1, favRow.dx, 1}, edge);
         HFONT font = HdcGetUiFont(hdc, kTbFontFav, FW_MEDIUM);
-        for (int i = 0; i < len(favRects); i++) {
+        float radius = (float)DpiScale(hwnd, kTbNavRadius);
+        int padX = DpiScale(hwnd, kTbFavChipPadX);
+        int iconDx = DpiScale(hwnd, kTbFavIconDx);
+        int iconGap = DpiScale(hwnd, kTbFavIconGap);
+        TbTab* cur = TbActiveTab(tb);
+        bool favLifted = isDragging && dragPart == TbPart::Fav;
+        auto drawFav = [&](int i) {
             Rect r = favRects[i];
-            bool isHot = (hot.part == TbPart::Fav && hot.idx == i);
-            SetTextColor(hdc, accent);
-            uint flags = DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX;
-            HdcDrawText(hdc, TbFavLabel(i), r, flags, font);
-            if (isHot) {
-                // hover: underline, the only affordance plain text can carry
-                HdcFillRect(hdc, Rect{r.x, r.y + r.dy - DpiScale(hwnd, 9), r.dx, 1}, accent);
+            r.x += DrawOffset(TbPart::Fav, i);
+            bool lifted = favLifted && i == dragIdx;
+            bool isHot = !isDragging && hot.part == TbPart::Fav && hot.idx == i;
+            bool isHere = cur && str::EqI(cur->url, TbFavAt(i));
+            if (lifted) {
+                TbFillRounded(hdc, r, radius, hotBg, accent);
+            } else if (isHot || isHere) {
+                // quiet until pointed at; the page you are on stays marked
+                TbFillRounded(hdc, r, radius, isHot ? ThemeDisabledEdgeColor() : hotBg);
             }
+            TbDrawSiteIcon(hdc, Rect{r.x + padX, r.y + (r.dy - iconDx) / 2, iconDx, iconDx}, TbFavAt(i), kTbFavIconDx);
+            int x = r.x + padX + iconDx + iconGap;
+            Rect label{x, r.y, std::max(0, r.x + r.dx - padX - x), r.dy};
+            SetTextColor(hdc, text);
+            HdcDrawText(hdc, TbFavLabel(i), label, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
+                        font);
+        };
+        for (int i = 0; i < len(favRects); i++) {
+            if (!favLifted || i != dragIdx) {
+                drawFav(i);
+            }
+        }
+        if (favLifted && dragIdx >= 0 && dragIdx < len(favRects)) {
+            drawFav(dragIdx);
         }
         RestoreDC(hdc, saved);
     }
@@ -3748,20 +4587,38 @@ void TbChromeWnd::Draw(HDC hdc) {
         HFONT font = HdcGetUiFont(hdc, kTbFontBtn, FW_MEDIUM);
         uint flags = DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX;
 
-        TbFillRounded(hdc, backRect, radius, btnBg(TbPart::Back, -1));
-        SetTextColor(hdc, tb->canGoBack ? text : ThemeWindowTextDisabledColor());
-        HdcDrawText(hdc, StrL("Back"), backRect, flags, font);
-
-        TbFillRounded(hdc, fwdRect, radius, btnBg(TbPart::Fwd, -1));
-        SetTextColor(hdc, tb->canGoForward ? text : ThemeWindowTextDisabledColor());
-        HdcDrawText(hdc, StrL("Fwd"), fwdRect, flags, font);
-
-        TbFillRounded(hdc, homeRect, radius, btnBg(TbPart::Home, -1));
-        SetTextColor(hdc, text);
-        HdcDrawText(hdc, StrL("Home"), homeRect, flags, font);
+        // The icon buttons have no plate of their own until pointed at: `under`
+        // is what they sit on.
+        auto iconBtn = [&](TbPart part, const Rect& r, TbGlyph glyph, COLORREF col, bool enabled, COLORREF under,
+                           int glyphDip) {
+            float h = enabled ? HoverAmount(part, -1) : 0.0f;
+            float pr = enabled ? PressAmount(part, -1) : 0.0f;
+            if (h > 0.0f || pr > 0.0f) {
+                COLORREF bg = AnimLerpColor(under, ThemeDisabledEdgeColor(), h);
+                bg = AnimLerpColor(bg, ThemeEdgeColor(), pr);
+                TbFillRounded(hdc, r, (float)r.dy / 2, bg);
+            }
+            TbDrawGlyph(hdc, hwnd, r, glyph, enabled ? col : ThemeWindowTextDisabledColor(), glyphDip);
+        };
+        TbTab* shown = TbActiveTab(tb);
+        bool loading = shown && shown->load == TbTab::Load::Loading;
+        iconBtn(TbPart::Back, backRect, TbGlyph::ArrowLeft, text, tb->canGoBack, panel, 22);
+        iconBtn(TbPart::Fwd, fwdRect, TbGlyph::ArrowRight, text, tb->canGoForward, panel, 22);
+        iconBtn(TbPart::Reload, reloadRect, loading ? TbGlyph::Close : TbGlyph::Reload, text, shown != nullptr, panel,
+                loading ? 20 : 21);
+        iconBtn(TbPart::Home, homeRect, TbGlyph::Home, text, true, panel, 21);
 
         // the URL field's surround; the EDIT itself is a child window on top
-        TbFillRounded(hdc, urlRect, radius, ThemeTextFieldColor(), edge);
+        COLORREF field = ThemeTextFieldColor();
+        bool editing = hwndUrl && GetFocus() == hwndUrl;
+        TbFillRounded(hdc, urlRect, (float)urlRect.dy / 2, field, editing ? accent : edge,
+                      editing ? TbScaleF(hwnd, 1.5f) : 1.0f);
+        bool secure = shown && str::StartsWithI(shown->url, StrL("https://"));
+        iconBtn(TbPart::Info, infoRect, secure ? TbGlyph::Lock : TbGlyph::Globe, muted, shown != nullptr, field, 17);
+        // a toggle: filled, in the accent color, once the page is a favorite
+        bool isFav = TbCurrentIsFav(tb);
+        iconBtn(TbPart::FavBtn, favBtnRect, isFav ? TbGlyph::StarFilled : TbGlyph::Star, isFav ? accent : muted,
+                shown != nullptr, field, 19);
 
         if (!openDocRect.IsEmpty()) {
             // accent surface, not the plain pill: this is the one control on the
@@ -3796,18 +4653,8 @@ void TbChromeWnd::Draw(HDC hdc) {
             HdcDrawText(hdc, StrL("Not now"), loginNotNowRect, flags, font);
         }
 
-        TbFillRounded(hdc, favBtnRect, radius, btnBg(TbPart::FavBtn, -1));
-        // the button is a toggle, so it says which way it is pointing by
-        // colouring its label with the accent once the page is a favorite
-        SetTextColor(hdc, TbCurrentIsFav(tb) ? accent : text);
-        HdcDrawText(hdc, StrL("Favorite"), favBtnRect, flags, font);
-
-        TbFillRounded(hdc, infoRect, radius, btnBg(TbPart::Info, -1));
-        SetTextColor(hdc, muted);
-        HdcDrawText(hdc, StrL("i"), infoRect, flags, HdcGetUiFont(hdc, kTbFontBtn, FW_SEMIBOLD));
-
-        TbFillRounded(hdc, menuRect, radius, btnBg(TbPart::Menu, -1));
-        TbDrawDots(hdc, hwnd, menuRect, muted);
+        iconBtn(TbPart::Menu, menuRect, TbGlyph::None, muted, true, panel, 22);
+        TbDrawDots(hdc, hwnd, menuRect, text);
     }
 
     // last, so it sits on top of the nav row's bottom border
@@ -3871,6 +4718,9 @@ TbHit TbChromeWnd::HitTest(Point pt) const {
     if (fwdRect.Contains(pt)) {
         return {TbPart::Fwd, -1};
     }
+    if (reloadRect.Contains(pt)) {
+        return {TbPart::Reload, -1};
+    }
     if (homeRect.Contains(pt)) {
         return {TbPart::Home, -1};
     }
@@ -3931,6 +4781,9 @@ void TbChromeWnd::Invoke(const TbHit& h) {
         case TbPart::Fwd:
             TbOnForward(tb);
             break;
+        case TbPart::Reload:
+            TbOnReloadOrStop(tb);
+            break;
         case TbPart::Home:
             TbOnHome(tb);
             break;
@@ -3953,7 +4806,7 @@ void TbChromeWnd::Invoke(const TbHit& h) {
             TouchWebToggleBookmark(tb->win);
             break;
         case TbPart::Info:
-            TbOnInfo(tb);
+            TbOnPageInfo(tb);
             break;
         case TbPart::Menu:
             TbShowMenu(tb);
@@ -3964,12 +4817,53 @@ void TbChromeWnd::Invoke(const TbHit& h) {
 }
 
 void TbChromeWnd::UpdateTooltip(const TbHit& h) {
-    bool want = (h.part == TbPart::Info);
-    if (want == tooltipUp) {
+    // the icon buttons say what they do; everything else on the chrome is text
+    TempStr tip;
+    Rect r;
+    TbTab* act = TbActiveTab(tb);
+    switch (h.part) {
+        case TbPart::Back:
+            tip = str::DupTemp(StrL("Back"));
+            r = backRect;
+            break;
+        case TbPart::Fwd:
+            tip = str::DupTemp(StrL("Forward"));
+            r = fwdRect;
+            break;
+        case TbPart::Reload:
+            tip = str::DupTemp(act && act->load == TbTab::Load::Loading ? StrL("Stop loading") : StrL("Reload"));
+            r = reloadRect;
+            break;
+        case TbPart::Home:
+            tip = str::DupTemp(StrL("Home page"));
+            r = homeRect;
+            break;
+        case TbPart::Info:
+            tip = str::DupTemp(StrL("Page info"));
+            r = infoRect;
+            break;
+        case TbPart::FavBtn:
+            tip = str::DupTemp(TbCurrentIsFav(tb) ? StrL("Remove from favorites") : StrL("Add to favorites"));
+            r = favBtnRect;
+            break;
+        case TbPart::Menu:
+            tip = str::DupTemp(StrL("More"));
+            r = menuRect;
+            break;
+        case TbPart::Fav:
+            if (h.idx < len(favRects)) {
+                tip = str::DupTemp(TbFavAt(h.idx));
+                r = favRects[h.idx];
+            }
+            break;
+        default:
+            break;
+    }
+    if (TbSameHit(h, tooltipHit)) {
         return;
     }
-    tooltipUp = want;
-    if (!want) {
+    tooltipHit = h;
+    if (!tip) {
         if (tooltip) {
             tooltip->Delete();
         }
@@ -3982,7 +4876,7 @@ void TbChromeWnd::UpdateTooltip(const TbHit& h) {
         tooltip = new Tooltip();
         tooltip->Create(targs);
     }
-    tooltip->SetSingle(StrL("Page info"), infoRect, false);
+    tooltip->SetSingle(tip, r, false);
 }
 
 // Moves a tab to another place in the strip. The active tab stays active.
@@ -3999,42 +4893,69 @@ static void TbMoveTab(TouchBrowser* tb, int from, int to) {
     TbRelayoutChrome(tb);
 }
 
-void TbChromeWnd::TabPressStart(int tabIdx, Point pt) {
-    TabPressCancel();
-    dragTab = tabIdx;
-    dragStartX = pt.x;
+const Vec<Rect>& TbChromeWnd::DragRects() const {
+    return dragPart == TbPart::Fav ? favRects : tabRects;
 }
 
-void TbChromeWnd::TabPressMove(Point pt) {
-    if (dragTab < 0 || dragTab >= len(tabRects) || len(tabRects) < 2) {
+void TbChromeWnd::PressStart(const TbHit& hit, Point pt) {
+    PressCancel();
+    dragPart = hit.part;
+    dragIdx = hit.idx;
+    dragStartX = pt.x;
+    panStartScroll = hit.part == TbPart::Fav ? favScrollX : tabScrollX;
+    if (dragPointerId != 0) {
+        SetTimer(hwnd, kTbTouchHoldTimerId, kTouchHoldToDragMs, nullptr);
+    }
+}
+
+void TbChromeWnd::PressMove(Point pt) {
+    const Vec<Rect>& rects = DragRects();
+    if (dragIdx < 0 || dragIdx >= len(rects)) {
         return;
     }
     int dx = pt.x - dragStartX;
-    if (!tabDragging) {
-        // past a finger's wobble, so a tap stays a tap
-        if (abs(dx) < DpiScale(hwnd, 12)) {
+    // past a finger's wobble, so a tap stays a tap
+    bool moved = abs(dx) >= DpiScale(hwnd, 12);
+    if (dragPointerId != 0 && !touchHeld) {
+        if (moved && !touchPanning) {
+            touchPanning = true;
+            KillTimer(hwnd, kTbTouchHoldTimerId);
+            SetPressedAnimated({});
+        }
+        if (touchPanning) {
+            // Layout clamps it to what there is to scroll
+            int& scroll = dragPart == TbPart::Fav ? favScrollX : tabScrollX;
+            scroll = std::max(0, panStartScroll - dx);
+            HwndInvalidate(hwnd, false);
+        }
+        return;
+    }
+    if (!isDragging) {
+        if (!moved || len(rects) < 2) {
             return;
         }
-        tabDragging = true;
+        isDragging = true;
         // it is being carried now, not pressed
         SetPressedAnimated({});
     }
-    // it can go as far as the first and the last tab's places
-    Rect r = tabRects[dragTab];
-    dragDx = std::clamp(dx, tabRects[0].x - r.x, tabRects.Last().x - r.x);
+    // it can go as far as the first and the last one's places
+    Rect r = rects[dragIdx];
+    Rect last = rects.Last();
+    dragDx = std::clamp(dx, rects[0].x - r.x, last.x + last.dx - r.x - r.dx);
     HwndInvalidate(hwnd, false);
 }
 
-// the place the dragged tab would land in: the one its centre is nearest to
-int TbChromeWnd::TabDragTarget() const {
-    if (!tabDragging || dragTab < 0 || dragTab >= len(tabRects)) {
-        return dragTab;
+// the place the dragged item would land in: the one its centre is nearest to
+int TbChromeWnd::DragTarget() const {
+    const Vec<Rect>& rects = DragRects();
+    if (!isDragging || dragIdx < 0 || dragIdx >= len(rects)) {
+        return dragIdx;
     }
-    int cx = tabRects[dragTab].x + tabRects[dragTab].dx / 2 + dragDx;
-    int best = dragTab;
+    int cx = rects[dragIdx].x + rects[dragIdx].dx / 2 + dragDx;
+    int best = dragIdx;
     int bestDist = INT_MAX;
-    for (int i = 0; i < len(tabRects); i++) {
-        int d = abs(tabRects[i].x + tabRects[i].dx / 2 - cx);
+    for (int i = 0; i < len(rects); i++) {
+        int d = abs(rects[i].x + rects[i].dx / 2 - cx);
         if (d < bestDist) {
             bestDist = d;
             best = i;
@@ -4043,54 +4964,68 @@ int TbChromeWnd::TabDragTarget() const {
     return best;
 }
 
-// how far tab i is drawn from its own place while a tab is dragged
-int TbChromeWnd::TabDrawOffset(int i) const {
-    if (!tabDragging || dragTab < 0 || dragTab >= len(tabRects) || i < 0 || i >= len(tabRects)) {
+// how far an item is drawn from its own place while one of its row is dragged
+int TbChromeWnd::DrawOffset(TbPart part, int i) const {
+    const Vec<Rect>& rects = DragRects();
+    if (!isDragging || part != dragPart || dragIdx < 0 || dragIdx >= len(rects)) {
         return 0;
     }
-    if (i == dragTab) {
+    if (i == dragIdx) {
         return dragDx;
     }
-    int to = TabDragTarget();
-    // the tabs between where it was and where it would go move over one place
-    if (dragTab < to && i > dragTab && i <= to) {
-        return tabRects[i - 1].x - tabRects[i].x;
+    int to = DragTarget();
+    // the ones between where it was and where it would go make room for it: they
+    // move over by its width (favorites are not all equally wide)
+    int room = rects[dragIdx].dx + DpiScale(hwnd, part == TbPart::Fav ? kTbFavGap : kTbTabsGap);
+    if (dragIdx < to && i > dragIdx && i <= to) {
+        return -room;
     }
-    if (to < dragTab && i >= to && i < dragTab) {
-        return tabRects[i + 1].x - tabRects[i].x;
+    if (to < dragIdx && i >= to && i < dragIdx) {
+        return room;
     }
     return 0;
 }
 
-bool TbChromeWnd::TabPressEnd() {
-    int from = dragTab;
-    int to = TabDragTarget();
-    bool wasDrag = tabDragging;
-    TabPressCancel();
-    if (wasDrag) {
+bool TbChromeWnd::PressEnd() {
+    TbPart part = dragPart;
+    int from = dragIdx;
+    int to = DragTarget();
+    bool wasDrag = isDragging;
+    bool wasPan = touchPanning;
+    PressCancel();
+    if (wasDrag && part == TbPart::Fav) {
+        TbFavMove(tb, from, to);
+    } else if (wasDrag) {
         TbMoveTab(tb, from, to);
     }
-    return wasDrag;
+    return wasDrag || wasPan;
 }
 
-void TbChromeWnd::TabPressCancel() {
-    bool wasDrag = tabDragging;
-    dragTab = -1;
-    tabDragging = false;
+void TbChromeWnd::PressCancel() {
+    bool wasDrag = isDragging;
+    dragPart = TbPart::None;
+    dragIdx = -1;
+    isDragging = false;
     dragDx = 0;
-    if (wasDrag && hwnd) {
-        HwndInvalidate(hwnd, false);
+    touchHeld = false;
+    touchPanning = false;
+    if (hwnd) {
+        KillTimer(hwnd, kTbTouchHoldTimerId);
+        if (wasDrag) {
+            HwndInvalidate(hwnd, false);
+        }
     }
 }
 
-#ifndef WM_POINTERUPDATE
-#define WM_POINTERUPDATE 0x0245
-#define WM_POINTERDOWN 0x0246
-#define WM_POINTERUP 0x0247
-#endif
-#ifndef WM_POINTERCAPTURECHANGED
-#define WM_POINTERCAPTURECHANGED 0x024C
-#endif
+void TbChromeWnd::ShowFavMenuAt(int idx) {
+    if (idx < 0 || idx >= len(favRects)) {
+        return;
+    }
+    Rect r = favRects[idx];
+    POINT origin{0, 0};
+    ClientToScreen(hwnd, &origin);
+    TbShowFavMenu(tb, idx, Rect{origin.x + r.x, origin.y + r.y, r.dx, r.dy});
+}
 
 LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) {
@@ -4112,6 +5047,30 @@ LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         TbEndHold(tb);
         return 0;
     }
+    if (msg == WM_TIMER && wp == kTbTouchHoldTimerId) {
+        KillTimer(hw, kTbTouchHoldTimerId);
+        if (dragPointerId != 0 && dragIdx >= 0 && !touchPanning) {
+            // held still long enough: shown as picked up
+            touchHeld = true;
+            isDragging = true;
+            SetPressedAnimated({});
+            HwndInvalidate(hw, false);
+        }
+        return 0;
+    }
+    if (msg == WM_COMMAND && (HWND)lp == hwndUrl && HIWORD(wp) == EN_CHANGE) {
+        if (!settingUrlText) {
+            TbUpdateSuggestions(tb);
+        }
+        return 0;
+    }
+    if (msg == WM_RBUTTONUP) {
+        TbHit h = HitTest(Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (h.part == TbPart::Fav) {
+            ShowFavMenuAt(h.idx);
+            return 0;
+        }
+    }
     if (msg == WM_SIZE) {
         EnsureLayout();
         HwndInvalidate(hw, false);
@@ -4119,7 +5078,7 @@ LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_CTLCOLOREDIT && (HWND)lp == hwndUrl) {
         HDC dc = (HDC)wp;
-        COLORREF bg = ThemeTouchSurfaceColor();
+        COLORREF bg = ThemeTextFieldColor(); // as the pill around it is painted
         if (!urlBrush || urlBrushColor != bg) {
             if (urlBrush) {
                 DeleteObject(urlBrush);
@@ -4133,8 +5092,8 @@ LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_MOUSEMOVE) {
         Point pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        if (dragPointerId == 0 && dragTab >= 0 && (wp & MK_LBUTTON)) {
-            TabPressMove(pt);
+        if (dragPointerId == 0 && dragIdx >= 0 && (wp & MK_LBUTTON)) {
+            PressMove(pt);
         }
         TbHit h = HitTest(pt);
         SetHotAnimated(h);
@@ -4182,8 +5141,8 @@ LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         Point pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         TbHit down = HitTest(pt);
         SetPressedAnimated(down);
-        if (down.part == TbPart::Tab && dragPointerId == 0) {
-            TabPressStart(down.idx, pt);
+        if ((down.part == TbPart::Tab || down.part == TbPart::Fav) && dragPointerId == 0) {
+            PressStart(down, pt);
         }
         if (down.part != TbPart::None) {
             SetCapture(hw);
@@ -4194,7 +5153,7 @@ LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         Point pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         TbHit was = pressed;
         // before letting go of the capture, whose loss cancels the drag
-        bool wasDrag = dragPointerId == 0 && TabPressEnd();
+        bool wasDrag = dragPointerId == 0 && PressEnd();
         SetPressedAnimated({});
         if (GetCapture() == hw) {
             ReleaseCapture();
@@ -4213,46 +5172,165 @@ LRESULT TbChromeWnd::WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             SetPressedAnimated({});
         }
         if (dragPointerId == 0 && (HWND)lp != hw) {
-            TabPressCancel();
+            PressCancel();
         }
         return 0;
     }
-    // A finger on a tab is handled as the whole contact: left to the system, a
+    // A finger on a tab or a favorite is handled as the whole contact: left to the system, a
     // finger drag becomes a pan gesture and never arrives as a mouse drag. A
     // touch anywhere else in the chrome is left to arrive as mouse input, as
     // it always has.
     if (msg == WM_POINTERDOWN) {
         Point pt = HwndScreenToClient(hw, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         TbHit down = HitTest(pt);
-        if (dragPointerId == 0 && down.part == TbPart::Tab) {
+        if (dragPointerId == 0 && (down.part == TbPart::Tab || down.part == TbPart::Fav)) {
             dragPointerId = LOWORD(wp);
             SetPressedAnimated(down);
-            TabPressStart(down.idx, pt);
+            PressStart(down, pt);
             return 0;
         }
     }
     if (msg == WM_POINTERUPDATE && dragPointerId != 0 && LOWORD(wp) == dragPointerId) {
-        TabPressMove(HwndScreenToClient(hw, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}));
+        PressMove(HwndScreenToClient(hw, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}));
         return 0;
     }
     if (msg == WM_POINTERUP && dragPointerId != 0 && LOWORD(wp) == dragPointerId) {
         Point pt = HwndScreenToClient(hw, Point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-        TbHit was = pressed;
-        bool wasDrag = TabPressEnd();
+        TbHit was{dragPart, dragIdx};
+        // held, and let go where it was: a favorite shows its menu
+        bool heldStill = touchHeld && abs(pt.x - dragStartX) < DpiScale(hw, 12);
+        bool wasDrag;
+        if (heldStill) {
+            PressCancel();
+            wasDrag = false;
+        } else {
+            wasDrag = PressEnd();
+        }
         dragPointerId = 0;
         SetPressedAnimated({});
-        if (!wasDrag && was.part == TbPart::Tab && TbSameHit(was, HitTest(pt))) {
-            Invoke(was);
+        if (!wasDrag && was.part != TbPart::None && TbSameHit(was, HitTest(pt))) {
+            if (heldStill && was.part == TbPart::Fav) {
+                ShowFavMenuAt(was.idx);
+            } else {
+                Invoke(was);
+            }
         }
         return 0;
     }
     if (msg == WM_POINTERCAPTURECHANGED && dragPointerId != 0 && LOWORD(wp) == dragPointerId) {
-        TabPressCancel();
+        PressCancel();
         dragPointerId = 0;
         SetPressedAnimated({});
         return 0;
     }
     return WndProcDefault(hw, msg, wp, lp);
+}
+
+// Puts the list under the address field; `show` also when it isn't up yet.
+// False when it shouldn't be there: the field was left, or is hidden.
+bool TbSuggestWnd::Place(bool show) {
+    TbChromeWnd* chrome = tb->chrome;
+    if (!chrome || !chrome->hwndUrl || GetFocus() != chrome->hwndUrl || !IsWindowVisible(chrome->hwndUrl)) {
+        return false;
+    }
+    Rect u = chrome->urlRect;
+    POINT origin{0, 0};
+    ClientToScreen(chrome->hwnd, &origin);
+    int dx = std::max(u.dx, DpiScale(hwnd, kTbSuggestMinDx));
+    int dy = len(items) * DpiScale(hwnd, kTbSuggestRowDy) + 2 * DpiScale(hwnd, kTbSuggestPad);
+    Rect r{origin.x + u.x, origin.y + u.y + u.dy + DpiScale(hwnd, 6), dx, dy};
+    // a narrow window: the list is wider than the field, but stays in the window
+    Rect fr = HwndWindowRect(tb->win->hwndFrame);
+    r.x = std::max(fr.x, std::min(r.x, fr.x + fr.dx - dx));
+    if (r == placed) {
+        return true;
+    }
+    bool sized = r.dx != placed.dx || r.dy != placed.dy;
+    placed = r;
+    uint flags = SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0);
+    SetWindowPos(hwnd, HWND_TOP, r.x, r.y, r.dx, r.dy, flags);
+    if (sized) {
+        TbSetRoundedRegion(hwnd, r.dx, r.dy, DpiScale(hwnd, kTbSuggestRadius));
+    }
+    return true;
+}
+
+void TbSuggestWnd::Pick(int idx) {
+    if (idx < 0 || idx >= len(items)) {
+        return;
+    }
+    TempStr url = str::DupTemp(items[idx].url);
+    TbChromeWnd* chrome = tb->chrome;
+    Hide();
+    WebviewWnd* wv = TbActiveWebView(tb);
+    if (!wv || !chrome || !chrome->hwndUrl) {
+        return;
+    }
+    chrome->settingUrlText = true;
+    HwndSetText(chrome->hwndUrl, url); // also marks it as not typed
+    chrome->settingUrlText = false;
+    if (TbTab* t = TbActiveTab(tb)) {
+        str::FreePtr(&t->typedFallback);
+    }
+    wv->Navigate(url);
+    wv->Focus();
+}
+
+static void TbUpdateSuggestions(TouchBrowser* tb) {
+    TbChromeWnd* chrome = tb->chrome;
+    if (!chrome || !chrome->hwndUrl || GetFocus() != chrome->hwndUrl) {
+        return;
+    }
+    if (!tb->suggest) {
+        auto* w = new TbSuggestWnd();
+        if (!w->Create(tb)) {
+            delete w;
+            return;
+        }
+        tb->suggest = w;
+    }
+    TbSuggestWnd* w = tb->suggest;
+    w->SetItems(HwndGetTextTemp(chrome->hwndUrl));
+    if (len(w->items) == 0) {
+        w->Hide();
+        return;
+    }
+    w->placed = {};
+    if (w->Place(true)) {
+        SetTimer(w->hwnd, kTbSuggestTimerId, kTbSuggestFollowMs, nullptr);
+        HwndInvalidate(w->hwnd, false);
+    }
+}
+
+static void TbHideSuggestions(TouchBrowser* tb) {
+    if (tb->suggest) {
+        tb->suggest->Hide();
+    }
+}
+
+// the address field's keys while the list is up; true when it took the key
+static bool TbSuggestKey(TouchBrowser* tb, WPARAM key) {
+    TbSuggestWnd* w = tb->suggest;
+    if (!w || !w->hwnd || !IsWindowVisible(w->hwnd)) {
+        return false;
+    }
+    int n = len(w->items);
+    if (key == VK_DOWN || key == VK_UP) {
+        // past either end is the typed text itself again (-1)
+        int next = w->selIdx + (key == VK_DOWN ? 1 : -1);
+        w->selIdx = next >= n ? -1 : (next < -1 ? n - 1 : next);
+        HwndInvalidate(w->hwnd, false);
+        return true;
+    }
+    if (key == VK_ESCAPE) {
+        w->Hide();
+        return true;
+    }
+    if (key == VK_RETURN && w->selIdx >= 0) {
+        w->Pick(w->selIdx);
+        return true;
+    }
+    return false;
 }
 
 static void TbRedrawChrome(TouchBrowser* tb) {
@@ -4667,6 +5745,7 @@ static WebviewWnd* TbCreateWebView(TbTab* t) {
     wv->events.navigationCompleted = TbNavigationCompleted;
     wv->events.historyChanged = TbHistoryChanged;
     wv->events.documentTitleChanged = TbDocumentTitleChanged;
+    wv->events.faviconLoaded = TbFaviconLoaded;
     wv->events.mainDocumentResponse = TbMainDocumentResponse;
     wv->events.domContentLoaded = TbDomContentLoaded;
     wv->events.pageMessage = TbPageMessage;
@@ -4890,6 +5969,7 @@ static void TbSetChildrenVisible(TouchBrowser* tb, bool show) {
         if (tb->menuWnd) {
             tb->menuWnd->Hide();
         }
+        TbHideSuggestions(tb);
         TbHideFavMgr(tb);
     }
     // Hide the canvas while the web view is up: it covers the same content area
@@ -5091,6 +6171,8 @@ void DestroyTouchWebView(MainWindow* win) {
         TbDestroyTab(t);
     }
     tb->tabs.Reset();
+    delete tb->suggest;
+    tb->suggest = nullptr;
     delete tb->chrome;
     delete tb->menuWnd;
     delete tb->favMgr;
