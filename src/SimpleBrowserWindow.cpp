@@ -1272,7 +1272,9 @@ static void TbStartDocDownload(MainWindow* win, Str url, Str ext, bool userAsked
 static void TbSetChildrenVisible(TouchBrowser* tb, bool show);
 // `hold`: a tab to keep on screen above the newly active one until that has
 // something to show (see kTbHoldTimerId)
-static void TbActivateTab(TouchBrowser* tb, int idx, TbTab* hold = nullptr, int holdMs = kTbHoldMaxMs);
+// `toAddress`: the keyboard goes to the address field, not the page
+static void TbActivateTab(TouchBrowser* tb, int idx, TbTab* hold = nullptr, int holdMs = kTbHoldMaxMs,
+                          bool toAddress = false);
 // opens `url` in a new browser tab, from the message loop rather than inline
 static void TbRequestNewTab(MainWindow* win, Str url);
 // repaint the chrome (a tab title changed, history changed, ...)
@@ -4254,6 +4256,11 @@ void TbChromeWnd::SyncUrlText() {
     settingUrlText = true;
     HwndSetText(hwndUrl, url ? url : StrL(""));
     settingUrlText = false;
+    if (GetFocus() == hwndUrl) {
+        // nothing typed yet (a new tab whose page just loaded): typing still
+        // replaces the whole address
+        SendMessageW(hwndUrl, EM_SETSEL, 0, -1);
+    }
     TbHideSuggestions(tb);
 }
 
@@ -5862,7 +5869,7 @@ static bool TbProcessFailed(void* ctx, WebViewProcessFailure kind) {
     return false;
 }
 
-static void TbActivateTab(TouchBrowser* tb, int idx, TbTab* hold, int holdMs) {
+static void TbActivateTab(TouchBrowser* tb, int idx, TbTab* hold, int holdMs, bool toAddress) {
     int n = len(tb->tabs);
     if (n == 0) {
         tb->activeTab = 0;
@@ -5886,25 +5893,28 @@ static void TbActivateTab(TouchBrowser* tb, int idx, TbTab* hold, int holdMs) {
         ScheduleUiUpdate(tb->win, kUiForceRelayout);
         // Put the caret on the page the way a browser does after a tab switch.
         WebviewWnd* wv = TbActiveWebView(tb);
-        if (wv) {
+        if (toAddress) {
+            TouchBrowserFocusAddressBar(tb->win);
+        } else if (wv) {
             wv->Focus();
         }
     }
     TbRedrawChrome(tb);
 }
 
-static void TbOpenNewTab(TouchBrowser* tb, Str url) {
+static void TbOpenNewTab(TouchBrowser* tb, Str url, bool toAddress = false) {
     TbTab* from = TbActiveTab(tb);
     if (!TbCreateTab(tb, url)) {
         return;
     }
     // only a tab that has a page to show can stand in while the new one loads
     bool canHold = from && from->webView && from->webView->hwnd && from->url;
-    TbActivateTab(tb, len(tb->tabs) - 1, canHold ? from : nullptr);
+    TbActivateTab(tb, len(tb->tabs) - 1, canHold ? from : nullptr, kTbHoldMaxMs, toAddress);
 }
 
+// the "+" button: the address is ready to be typed over while the home page loads
 static void TbOnNewTab(TouchBrowser* tb) {
-    TbOpenNewTab(tb, TouchBrowserHomeUrl());
+    TbOpenNewTab(tb, TouchBrowserHomeUrl(), true);
 }
 
 struct TbNewTabReq {
