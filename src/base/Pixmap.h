@@ -66,6 +66,8 @@ void RecolorPixmap(Pixmap* px, COLORREF textColor, COLORREF bgColor, COLORREF li
 // green a little, red untouched. A multiply, so black stays black and white
 // paper turns warm. strength 0 (off) .. 100 (warmest).
 void WarmPixmap(Pixmap* px, int strength);
+// the brightness (0 .. 255) of every pixel, row by row; false if it can't be read
+bool PixmapBrightness(const Pixmap* px, Vec<u8>& out);
 COLORREF WarmColor(COLORREF c, int strength);
 
 // frees a DIB-section-backed Pixmap's native handles (and its pixels).

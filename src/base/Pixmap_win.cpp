@@ -314,6 +314,67 @@ void WarmPixmap(Pixmap* px, int strength) {
     }
 }
 
+static u8 BgrBrightness(int b, int g, int r) {
+    return (u8)((b * 29 + g * 150 + r * 77) >> 8);
+}
+
+bool PixmapBrightness(const Pixmap* px, Vec<u8>& out) {
+    if (!px || !px->data || px->width <= 0 || px->height <= 0) {
+        return false;
+    }
+    int dx = px->width;
+    int dy = px->height;
+    int stride = px->stride;
+    int bpp = PixmapBytesPerPixel(px->format);
+    u8 palette[256]{};
+    if (px->hbmp) {
+        // the DIB's layout, not the Pixmap's format: see WarmPixmap()
+        DIBSECTION ds{};
+        if (GetObject(px->hbmp, sizeof(ds), &ds) != sizeof(ds) || !ds.dsBm.bmBits) {
+            return false;
+        }
+        int bits = ds.dsBm.bmBitsPixel;
+        if ((bits != 8 && bits != 24 && bits != 32) || ds.dsBm.bmWidth < dx || std::abs(ds.dsBm.bmHeight) < dy) {
+            return false;
+        }
+        stride = ds.dsBm.bmWidthBytes;
+        bpp = bits / 8;
+        if (bpp == 1) {
+            RGBQUAD colors[256]{};
+            HDC hdc = CreateCompatibleDC(nullptr);
+            if (!hdc) {
+                return false;
+            }
+            HGDIOBJ prev = SelectObject(hdc, px->hbmp);
+            UINT n = prev ? GetDIBColorTable(hdc, 0, 256, colors) : 0;
+            if (prev) {
+                SelectObject(hdc, prev);
+            }
+            DeleteDC(hdc);
+            if (n == 0) {
+                return false;
+            }
+            for (int i = 0; i < 256; i++) {
+                palette[i] = BgrBrightness(colors[i].rgbBlue, colors[i].rgbGreen, colors[i].rgbRed);
+            }
+        }
+    }
+    bool isRgb = !px->hbmp && px->format == PixmapFormat::RGBA8;
+    out.Reset();
+    VecReserve(out, dx * dy);
+    for (int y = 0; y < dy; y++) {
+        const u8* p = px->data + ((size_t)y * stride);
+        for (int x = 0; x < dx; x++, p += bpp) {
+            if (bpp == 1) {
+                out.Append(palette[p[0]]);
+            } else {
+                out.Append(isRgb ? BgrBrightness(p[2], p[1], p[0]) : BgrBrightness(p[0], p[1], p[2]));
+            }
+        }
+    }
+    return true;
+}
+
 COLORREF WarmColor(COLORREF c, int strength) {
     if (strength <= 0) {
         return c;

@@ -59,6 +59,7 @@
 #include "base/GuessFileType.h"
 #include "EngineAll.h"
 #include "DisplayModel.h"
+#include "ScanMargins.h"
 #include "GlobalPrefs.h"
 #include "SumatraPDF.h"
 #include "PdfSync.h"
@@ -849,36 +850,33 @@ static bool ComputePageBody(EngineBase* engine, int pageNo, const Vec<TextLine>&
 // no text to read either. The page is rendered small (a few milliseconds) and
 // the ink is found in the pixels instead.
 
-// the size the page is rendered at to look for ink; enough to see a line of
-// text, small enough to be cheap on a book of hundreds of pages
-constexpr float kInkScanDpi = 24.0f;
 // a row counts as inked when this much of its width is darker than the paper
 constexpr float kInkRowFraction = 0.01f;
 
-static bool ComputeInkBox(EngineBase* engine, int pageNo, const RectF& media, RectF* out) {
+// The brightness of every pixel of the page, rendered small: enough to see a
+// line of text, small enough to be cheap on a book of hundreds of pages.
+static bool RenderPageBrightness(EngineBase* engine, int pageNo, const RectF& media, Vec<u8>& lum, int* dx, int* dy) {
     if (media.IsEmpty()) {
         return false;
     }
-    RenderPageArgs args(pageNo, kInkScanDpi / 72.0f, 0);
+    // a pixel less than the limit, as the renderer may round up
+    float zoom = std::min((float)kScanPageDx / media.dx, (float)(kScanPageDy - 1) / media.dy);
+    RenderPageArgs args(pageNo, zoom, 0);
     Pixmap* pix = engine->RenderPage(args);
     if (!pix || !pix->data || pix->width < 8 || pix->height < 8) {
         FreePixmap(pix);
         return false;
     }
-    int w = pix->width;
-    int h = pix->height;
-    int bpp = PixmapBytesPerPixel(pix->format);
+    *dx = pix->width;
+    *dy = pix->height;
+    bool ok = PixmapBrightness(pix, lum);
+    FreePixmap(pix);
+    return ok;
+}
+
+static bool ComputeInkBox(const Vec<u8>& lum, int w, int h, const RectF& media, RectF* out) {
     // the paper's own shade, so a grey or yellowed scan is not all "ink":
     // the brightness nine tenths of the pixels are below
-    Vec<u8> lum;
-    VecReserve(lum, w * h);
-    for (int y = 0; y < h; y++) {
-        const u8* row = pix->data + (size_t)y * pix->stride;
-        for (int x = 0; x < w; x++) {
-            const u8* p = row + (size_t)x * bpp;
-            lum.Append((u8)((p[0] * 29 + p[1] * 150 + p[2] * 77) >> 8)); // BGR
-        }
-    }
     Vec<u8> sorted = lum;
     VecSort(sorted, [](const u8* a, const u8* b) -> int { return (int)*a - (int)*b; });
     int paper = sorted[(int)(len(sorted) * 0.9)];
@@ -909,7 +907,6 @@ static bool ComputeInkBox(EngineBase* engine, int pageNo, const RectF& media, Re
             right = std::max(right, rowRight);
         }
     }
-    FreePixmap(pix);
     if (top < 0 || bottom <= top) {
         return false; // a blank page: leave it alone
     }
@@ -961,7 +958,8 @@ struct SmartMarginProgress {
 constexpr u32 kSmartCacheMagic = 0x314d5343; // "CSM1"
 // 2: overlapping text lines are joined and stray spaces ignored, which finds
 // footers version 1 missed
-constexpr u32 kSmartCacheVersion = 2;
+// 3: headers and footers of scanned pages are found by their look
+constexpr u32 kSmartCacheVersion = 3;
 
 struct SmartMarginCacheHeader {
     u32 magic;
@@ -1147,6 +1145,33 @@ static void PostSmartMarginProgress(SmartMarginScan* s, int done, int total) {
     uitask::Post(MkFunc0<SmartMarginProgress>(SmartMarginScanProgressUi, p), "SmartMarginScanProgress");
 }
 
+// A scanned page's header and footer, where its text (from OCR, if it has any)
+// did not already give them away.
+static void AddScanBodies(SmartMarginScan* s, const Vec<ScanPage>& pages, const Vec<int>& pageNos) {
+    ScanBands bands;
+    FindScanBands(pages, bands);
+    for (int i = 0; i < len(pages); i++) {
+        ScanBody body;
+        if (!FindScanBody(pages[i], bands, body)) {
+            continue;
+        }
+        RectF media = s->engine->PageMediabox(pageNos[i]);
+        DisplayModel::PageBodyCache& e = s->results[pageNos[i] - 1];
+        if (body.hasHeader && !e.hasHeader) {
+            e.hasHeader = true;
+            e.top = media.y + body.top * media.dy;
+            e.limitTop = media.y + body.headerBottom * media.dy;
+            e.state = 2;
+        }
+        if (body.hasFooter && !e.hasFooter) {
+            e.hasFooter = true;
+            e.bottom = media.y + body.bottom * media.dy;
+            e.limitBottom = media.y + body.footerTop * media.dy;
+            e.state = 2;
+        }
+    }
+}
+
 static void SmartMarginScanThread(SmartMarginScan* s) {
     auto timer = TimeGet();
     if (LoadSmartMarginCache(s)) {
@@ -1182,6 +1207,9 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
         FindRepeatedEdgeLines(allLines, starts, false, repeatedTop);
         FindRepeatedEdgeLines(allLines, starts, true, repeatedBottom);
     }
+    // scanned pages, whose headers and footers are found by how they look
+    Vec<ScanPage> scanPages;
+    Vec<int> scanPageNos;
     for (int pageNo = 1; pageNo <= s->nPages; pageNo++) {
         Vec<TextLine> lines;
         for (int i = starts[pageNo - 1]; i < starts[pageNo]; i++) {
@@ -1195,9 +1223,19 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
         RectF media = s->engine->PageMediabox(pageNo);
         bool fullBleed = !media.IsEmpty() && entry.contentBox.dy >= media.dy * 0.97f;
         if (fullBleed) {
+            Vec<u8> lum;
+            int dx = 0;
+            int dy = 0;
             RectF ink;
-            if (ComputeInkBox(s->engine, pageNo, media, &ink) && ink.dy < media.dy * 0.97f) {
-                entry.contentBox = ink;
+            if (RenderPageBrightness(s->engine, pageNo, media, lum, &dx, &dy)) {
+                if (ComputeInkBox(lum, dx, dy, media, &ink) && ink.dy < media.dy * 0.97f) {
+                    entry.contentBox = ink;
+                }
+                ScanPage look;
+                if (s->detectRunningBands && AnalyzeScanPage(lum, dx, dy, look)) {
+                    scanPages.Append(look);
+                    scanPageNos.Append(pageNo);
+                }
             }
         }
         if (ComputePageBody(s->engine, pageNo, lines, s->hfTopPt, s->hfBottomPt, repeatedTop, repeatedBottom, &body)) {
@@ -1216,6 +1254,7 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
             PostSmartMarginProgress(s, s->nPages + pageNo, total);
         }
     }
+    AddScanBodies(s, scanPages, scanPageNos);
     int nHeaders = 0;
     int nFooters = 0;
     for (const DisplayModel::PageBodyCache& e : s->results) {

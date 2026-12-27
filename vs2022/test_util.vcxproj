@@ -968,6 +968,7 @@
     <ClInclude Include="..\src\PdfDarkMode.h" />
     <ClInclude Include="..\src\RefHoverDetect.h" />
     <ClInclude Include="..\src\RefHoverTextDetect.h" />
+    <ClInclude Include="..\src\ScanMargins.h" />
     <ClInclude Include="..\src\SumatraConfig.h" />
     <ClInclude Include="..\src\SumatraLog.h" />
     <ClInclude Include="..\src\base\Arena.h" />
@@ -1028,6 +1029,8 @@
     <ClCompile Include="..\src\PdfDarkModeOklab_ut.cpp" />
     <ClCompile Include="..\src\RefHoverDetect.cpp" />
     <ClCompile Include="..\src\RefHoverTextDetect.cpp" />
+    <ClCompile Include="..\src\ScanMargins.cpp" />
+    <ClCompile Include="..\src\ScanMargins_ut.cpp" />
     <ClCompile Include="..\src\SimpleLog_ut.cpp" />
     <ClCompile Include="..\src\SumatraConfig.cpp" />
     <ClCompile Include="..\src\SumatraLog.cpp" />
