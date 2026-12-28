@@ -345,7 +345,194 @@ static void FirstLineOfTheBody() {
     utassert(Scan(pages, false)[1].hasHeader);
 }
 
+// --- frames, dirt and Smart width
+
+static void SidesOf(const TrimPage& p, float* left, float* right) {
+    GetSides(p, 3, 8, true, true, left, right);
+    *left *= kDx;
+    *right *= kDx;
+}
+
+static bool NearX(float x, float expected) {
+    return fabsf(x - expected) <= 2.6f;
+}
+
+static void DrawFrame(TestPage& s, int x, int y, int dx, int dy) {
+    s.Box(x, y, dx, 2);
+    s.Box(x, y + dy - 2, dx, 2);
+    s.Box(x, y, 2, dy);
+    s.Box(x + dx - 2, y, 2, dy);
+}
+
+static void FrameAroundTheText() {
+    for (bool isScan : {false, true}) {
+        std::vector<TestPage> pages;
+        for (int i = 0; i < 8; i++) {
+            TestPage s(isScan ? 215 : 250);
+            if (!isScan) {
+                std::fill(s.image.lum.begin(), s.image.lum.end(), (uint8_t)255);
+            }
+            DrawFrame(s, 20, 30, 280, 360);
+            if (isScan) {
+                s.Ink(100, 14, 120, 7, 5); // a title over the frame
+                for (int j = 0; j < 12; j++) {
+                    s.Box(50, 70 + j * 22, 200, 8);
+                }
+            } else {
+                s.Text(100, 12, "The title of the book");
+                s.TextBody(i);
+            }
+            pages.push_back(s);
+        }
+        for (const TrimPage& p : Scan(pages, isScan)) {
+            utassert(p.hasHeader && !p.hasFooter);
+            utassert(Near(p.top, 70));
+            float left;
+            float right;
+            SidesOf(p, &left, &right);
+            utassert(NearX(left, isScan ? 50.0f : 40.0f));
+            utassert(right < 260);
+            float top;
+            float bottom;
+            Shown(p, true, true, &top, &bottom);
+            utassert(top * kDy > 32 && bottom * kDy < 388); // none of the frame
+        }
+    }
+}
+
+// the music is a picture, only the page number is text
+static void PageNumberUnderAPicture() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 12; i++) {
+        TestPage s;
+        std::fill(s.image.lum.begin(), s.image.lum.end(), (uint8_t)255);
+        if (i % 2) {
+            s.TextBody(i);
+        } else {
+            for (int j = 0; j < 12; j++) {
+                s.Box(50, 70 + j * 24, 200, 8);
+            }
+        }
+        char no[] = "10";
+        no[1] = (char)('0' + i % 10);
+        s.Text(155, 385, no);
+        pages.push_back(s);
+    }
+    for (const TrimPage& p : Scan(pages, false)) {
+        utassert(p.hasFooter && !p.hasHeader && p.bottom * kDy < 350);
+    }
+}
+
+// a table's outline belongs to the text
+static void TableOnOnePage() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 8; i++) {
+        TestPage s;
+        std::fill(s.image.lum.begin(), s.image.lum.end(), (uint8_t)255);
+        if (i == 3) {
+            DrawFrame(s, 20, 60, 280, 320);
+        }
+        s.TextBody(i);
+        pages.push_back(s);
+    }
+    std::vector<TrimPage> res = Scan(pages, false);
+    float left;
+    float right;
+    SidesOf(res[3], &left, &right);
+    utassert(NearX(left, 20) && NearX(right, 300));
+    utassert(Near(res[3].contentTop, 60) && Near(res[3].contentBottom, 380));
+    SidesOf(res[2], &left, &right);
+    utassert(NearX(left, 40));
+}
+
+static void DirtyEdgesAndStamps() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 8; i++) {
+        TestPage s;
+        for (int j = 0; j < 13; j++) {
+            s.Box(50, 60 + j * 20, 200, 8);
+        }
+        s.Box(0, 0, 9, kDy); // the scanner's dark edge
+        s.Box(0, kDy - 5, kDx, 5);
+        // a library's faint stamp
+        for (int y = 350; y < 395; y += 5) {
+            for (int x = 262; x < 310; x++) {
+                s.image.lum[y * kDx + x] = 165;
+                s.image.lum[(y + 1) * kDx + x] = 165;
+            }
+        }
+        pages.push_back(s);
+    }
+    for (const TrimPage& p : Scan(pages, true)) {
+        float left;
+        float right;
+        SidesOf(p, &left, &right);
+        utassert(NearX(left, 50) && NearX(right, 250));
+        utassert(Near(p.contentBottom, 308));
+    }
+    // on one page only it can be a note
+    for (size_t i = 0; i < pages.size(); i++) {
+        for (int y = 340; y < 400 && i != 4; y++) {
+            for (int x = 255; x < 315; x++) {
+                pages[i].image.lum[y * kDx + x] = 215;
+            }
+        }
+    }
+    float left;
+    float right;
+    SidesOf(Scan(pages, true)[4], &left, &right);
+    utassert(right > 300);
+}
+
+// a page-filling drawing that touches the edge isn't dirt
+static void DrawingAtTheEdge() {
+    TestPage s;
+    for (int i = 0; i < 8; i++) {
+        s.Box(0, 40 + i * 45, 300, 2);
+        s.Box(10 + i * 40, 40, 2, 330);
+    }
+    TrimPage p = Scan({s, s, s}, true)[1];
+    float left;
+    float right;
+    SidesOf(p, &left, &right);
+    utassert(left < 3 && right > 288);
+}
+
+static void SteadyWidth() {
+    std::vector<TrimPage> pages(20);
+    std::vector<float> dx(20, 600.0f);
+    for (size_t i = 0; i < pages.size(); i++) {
+        TrimPage& p = pages[i];
+        p.hasContent = 1;
+        p.left = p.bodyLeft = p.noteLeft = 0.1f;
+        p.right = p.bodyRight = p.noteRight = 0.8f;
+    }
+    pages[4].bodyRight = 0.4f;  // a narrow page
+    pages[5].bodyRight = 0.97f; // a wide picture
+    pages[6].bodyRight = 0.81f;
+    float dxText = GetSteadyWidth(pages, dx, true, true);
+    utassert(dxText > 419 && dxText < 430);
+    pages[7].hasContent = 0;
+    utassert(fabsf(GetSteadyWidth(pages, dx, false, true) - 420) < 1);
+    utassert(GetSteadyWidth({}, {}, true, true) == 0);
+    // a few words on an empty page are not blown up
+    TrimPage few;
+    few.hasContent = 1;
+    few.left = few.bodyLeft = 0.9f;
+    few.right = few.bodyRight = 0.95f;
+    float left;
+    float right;
+    GetSides(few, 3, 8, true, true, &left, &right);
+    utassert(right - left > 0.29f && right <= 1.001f && left <= 0.9f);
+}
+
 void PageTrim_UnitTests() {
+    FrameAroundTheText();
+    PageNumberUnderAPicture();
+    TableOnOnePage();
+    DirtyEdgesAndStamps();
+    DrawingAtTheEdge();
+    SteadyWidth();
     TitleAndPageNumber();
     HeaderWithRule();
     HeadersAtTheSameHeight();

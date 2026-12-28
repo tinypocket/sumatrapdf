@@ -1467,6 +1467,12 @@ const globalPrefs: Field[] = [
     "if true, a footnote that stands alone at the bottom of a page is cropped like a footer. If false, footnotes stay visible. Has no effect unless SmartMargins is true",
   ).ver("3.8"),
   field(
+    "SmartWidthSameTextSize",
+    Bool,
+    true,
+    "if true, Smart Width keeps the text of all pages at the same size: that at which nearly all pages fill the window. If false, each page is fitted to the window's width on its own",
+  ).ver("3.8"),
+  field(
     "RightToLeft",
     Bool,
     false,

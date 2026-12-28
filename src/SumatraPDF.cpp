@@ -4098,11 +4098,10 @@ void LoadModelIntoTab(WindowTab* tab) {
     if (DisplayModel* dm = win->AsFixed()) {
         if (dm->layoutSmartMargins != gGlobalPrefs->smartMargins ||
             dm->layoutSmartHeaderFooter != gGlobalPrefs->smartHeaderFooter ||
-            dm->layoutHideFootnotes != gGlobalPrefs->hideFootnotes) {
+            dm->layoutHideFootnotes != gGlobalPrefs->hideFootnotes ||
+            dm->layoutSameTextSize != gGlobalPrefs->smartWidthSameTextSize) {
             gRenderCache->FreeForDisplayModel(dm);
-            ScrollState state = dm->GetScrollState();
-            dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-            dm->SetScrollState(state);
+            dm->RelayoutKeepingPlace();
         }
     }
 

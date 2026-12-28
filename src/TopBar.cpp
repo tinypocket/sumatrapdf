@@ -2845,10 +2845,8 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
         DisplayModel* dm = win->AsFixed();
         if (dm && dm->GetEngine()) {
             ForgetSmartMarginCache(dm->GetEngine()->FilePath());
-            ScrollState state = dm->GetScrollState();
             dm->InvalidateSmartMargins();
-            dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-            dm->SetScrollState(state);
+            dm->RelayoutKeepingPlace();
             win->RedrawAll(true);
         }
         HwndInvalidate(hwnd, false);
@@ -2890,11 +2888,9 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
         if (!dm) {
             continue;
         }
-        ScrollState state = dm->GetScrollState();
         // the scan finds everything, whatever is to be hidden
         dm->InvalidateSmartMargins(false);
-        dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-        dm->SetScrollState(state);
+        dm->RelayoutKeepingPlace();
         w->RedrawAll(true);
     }
     HwndInvalidate(hwnd, false);

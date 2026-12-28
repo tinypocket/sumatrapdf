@@ -44,10 +44,18 @@ struct TrimPage {
     float limitBottom = 1;
     float noteBottom = 1;
     float noteLimitBottom = 1;
+    // left and right are of everything on the page but dirt and a frame around it;
+    // these of what is left without header and footer, and of that with its notes
+    float bodyLeft = 0;
+    float bodyRight = 1;
+    float noteLeft = 0;
+    float noteRight = 1;
+    float frameTop = 0; // inside a frame around the page's text
+    float frameBottom = 1;
 };
 
 // raise it when the rules change, so that remembered scans are redone
-constexpr int kTrimVersion = 2;
+constexpr int kTrimVersion = 3;
 
 // the size (at most) at which a scanned page is looked at
 constexpr int kTrimScanDx = 320;
@@ -86,21 +94,30 @@ class TrimScanner {
     // a pixel per point; for a scan, a few times kTrimScanDx x kTrimScanDy.
     void AddPage(const std::vector<TrimChar>& chars, const TrimImage& image, float pageDy, bool isScan);
     // after the last page
-    std::vector<TrimPage> Finish() const;
+    std::vector<TrimPage> Finish();
     // the document-wide header's bottom and footer's top, as distances in
     // points from the page's top and bottom edge; 0: none
     void RunningBands(float* headerDy, float* footerDy) const;
     int PageCount() const { return (int)pages.size(); }
 
   private:
-    struct Page {
-        float dy = 0;
-        std::vector<TrimLine> lines;
+    struct Look {
         std::vector<uint8_t> inkRows;
-        TrimPage found; // only its content box
+        std::vector<uint16_t> rowLeft; // where a row's ink starts and ends; both 0: none
+        std::vector<uint16_t> rowRight;
+        int dx = 0;     // of the rows
+        TrimPage found; // only its content box and frame
         bool looked = false;
+        bool hasFrame = false;
+        float outer[4] = {}; // the frame's left, top, right and bottom side, in fractions of the page
         InkBand header;
         InkBand footer;
+    };
+    struct Page : Look {
+        float dy = 0;
+        std::vector<TrimLine> lines;
+        int stamps = 0;              // a bit for each corner with faint ink, as a library's stamp
+        std::vector<Look> unstamped; // one: the page without them
     };
     struct Repeated {
         uint32_t key;
@@ -130,8 +147,23 @@ class TrimScanner {
     static bool IsAtPlace(const TrimLine& line, bool atBottom, float pageDy, const std::vector<Place>& places);
     void FindBody(int page, const Common& common, bool keepFootnotes, TrimPage& out) const;
     void FindLooks(std::vector<TrimPage>& out) const;
+    static void HideOutsideFrame(const Page& page, TrimPage& out);
+    void RemoveStamps();
+    bool KeepFrames();
+    static void LookAtScan(const TrimImage& image, int paper, bool isScan, bool noText, Look& out);
+    static void FindSides(const Look& look, float top, float bottom, float* left, float* right);
 };
 
 // The part of a page to show, in fractions of its height.
 void GetTrim(const TrimPage& page, int pageIdx, int pageCount, float pageDy, bool hideHeaderFooter, bool hideFootnotes,
              float* top, float* bottom);
+
+// The part of its width that has something to read, for Smart width.
+void GetSides(const TrimPage& page, int pageIdx, int pageCount, bool hideHeaderFooter, bool hideFootnotes, float* left,
+              float* right);
+
+// The width in points that Smart width fits to the screen, so that the text has
+// one size through the document: that of nearly all pages. pageDx: the pages'
+// widths in points. 0: none.
+float GetSteadyWidth(const std::vector<TrimPage>& pages, const std::vector<float>& pageDx, bool hideHeaderFooter,
+                     bool hideFootnotes);

@@ -1094,6 +1094,11 @@ SmartHeaderFooter = false
 ; is true (introduced in version 3.8)
 HideFootnotes = true
 
+; if true, Smart Width keeps the text of all pages at the same size: that at
+; which nearly all pages fill the window. If false, each page is fitted to the
+; window's width on its own (introduced in version 3.8)
+SmartWidthSameTextSize = true
+
 ; if true, documents are read right to left, as manga is: with two pages side by
 ; side the first is on the right, and the left arrow goes to the next page
 ; (introduced in version 3.8)

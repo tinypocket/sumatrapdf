@@ -460,8 +460,19 @@ static bool IsInkedAcross(const std::vector<uint8_t>& rows, float pageDy, float 
 
 void TrimScanner::FindBody(int page, const Common& common, bool keepFootnotes, TrimPage& out) const {
     const Page& p = pages[page];
-    const std::vector<TrimLine>& lines = p.lines;
+    std::vector<TrimLine> lines = p.lines;
     int n = (int)lines.size();
+    if (n == 1 && out.hasContent) {
+        // only a page number, with a picture for the text
+        TrimLine body;
+        bool atBottom = lines[0].top > p.dy / 2;
+        float from = atBottom ? 0 : lines[0].bottom;
+        float to = atBottom ? lines[0].top : p.dy;
+        if (InkBetween(p.inkRows, p.dy, from, to, &body.top, &body.bottom) && body.bottom - body.top > p.dy * 0.1f) {
+            lines.insert(atBottom ? lines.begin() : lines.end(), body);
+            n = 2;
+        }
+    }
     if (n < 2 || !out.hasContent) {
         return;
     }
@@ -477,12 +488,25 @@ void TrimScanner::FindBody(int page, const Common& common, bool keepFootnotes, T
         last--;
     }
     if (last < first) {
-        return; // all of it looked like header or footer
+        // All text looked like header or footer. Between them can be a body that
+        // is drawn, such as music.
+        float from = first > 0 ? lines[first - 1].bottom : 0;
+        float to = first < n ? lines[first].top : p.dy;
+        TrimLine body;
+        if (!InkBetween(p.inkRows, p.dy, from, to, &body.top, &body.bottom) || body.bottom - body.top < p.dy * 0.1f) {
+            return;
+        }
+        lines.insert(lines.begin() + first, body);
+        n++;
+        last = first;
     }
-    auto isRepeated = [](const TrimLine& l, const std::vector<Repeated>& known) {
+    auto isRepeated = [](const TrimLine& l, const std::vector<Repeated>& known, float slack = kSameHeight) {
         return std::any_of(known.begin(), known.end(),
-                           [&l](const Repeated& r) { return r.key == l.key && fabsf(r.top - l.top) <= kSameHeight; });
+                           [&l, slack](const Repeated& r) { return r.key == l.key && fabsf(r.top - l.top) <= slack; });
     };
+    // a page that was put on the scanner a little higher or lower
+    constexpr float kShifted = 14.0f;
+    constexpr float kApart = 8.0f;
     if (first == 0) {
         while (first < kMaxEdgeLines && first < last && isRepeated(lines[first], common.repeatedTop)) {
             first++;
@@ -490,6 +514,23 @@ void TrimScanner::FindBody(int page, const Common& common, bool keepFootnotes, T
     }
     if (last == n - 1) {
         while (n - 1 - last < kMaxEdgeLines && last > first && isRepeated(lines[last], common.repeatedBottom)) {
+            last--;
+        }
+    }
+    if (first == 0 && last > first && lines[1].top - lines[0].bottom >= kApart &&
+        isRepeated(lines[0], common.repeatedTop, kShifted)) {
+        first++;
+    }
+    if (last == n - 1 && last > first && lines[last].top - lines[last - 1].bottom >= kApart &&
+        isRepeated(lines[last], common.repeatedBottom, kShifted)) {
+        last--;
+    }
+    // whatever is outside a frame around the text
+    if (out.frameTop > 0 && PageCount() > 1) {
+        while (first < kMaxEdgeLines && first < last && lines[first].bottom <= out.frameTop * p.dy) {
+            first++;
+        }
+        while (n - 1 - last < kMaxEdgeLines && last > first && lines[last].top >= out.frameBottom * p.dy) {
             last--;
         }
     }
@@ -748,48 +789,392 @@ static void RemoveBorders(std::vector<uint8_t>& mask, int dx, int dy) {
     }
 }
 
+// --- cleaning ------------------------------------------------------------------------
+
+struct Frame {
+    bool found = false;
+    float top = 0; // inside it, in pixels
+    float bottom = 0;
+    int outer[4] = {}; // left, top, right, bottom
+};
+
+// Clears a frame around the page's text: a line or an ornament along all four
+// sides that all hangs together, also when the page is a little aslant. What it
+// touches inside, such as a letter, stays.
+static bool RemoveFrame(std::vector<uint8_t>& mask, int dx, int dy, Frame& frame) {
+    std::vector<uint8_t> seen(mask.size());
+    std::vector<int> spot;
+    for (int start = 0; start < (int)mask.size(); start++) {
+        if (!mask[start] || seen[start]) {
+            continue;
+        }
+        spot.assign(1, start);
+        seen[start] = 1;
+        int x0 = dx;
+        int x1 = 0;
+        int y0 = dy;
+        int y1 = 0;
+        for (size_t i = 0; i < spot.size(); i++) {
+            int x = spot[i] % dx;
+            int y = spot[i] / dx;
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x);
+            y0 = std::min(y0, y);
+            y1 = std::max(y1, y);
+            // an ornament has small gaps
+            for (int yy = std::max(0, y - 2); yy <= std::min(dy - 1, y + 2); yy++) {
+                for (int xx = std::max(0, x - 2); xx <= std::min(dx - 1, x + 2); xx++) {
+                    int at = yy * dx + xx;
+                    if (mask[at] && !seen[at]) {
+                        seen[at] = 1;
+                        spot.push_back(at);
+                    }
+                }
+            }
+        }
+        int w = x1 - x0 + 1;
+        int h = y1 - y0 + 1;
+        if (w < dx * 0.6f || h < dy * 0.6f) {
+            continue;
+        }
+        std::vector<int> rowL(h, dx);
+        std::vector<int> rowR(h, -1);
+        std::vector<int> colT(w, dy);
+        std::vector<int> colB(w, -1);
+        for (int at : spot) {
+            int x = at % dx;
+            int y = at / dx;
+            rowL[y - y0] = std::min(rowL[y - y0], x);
+            rowR[y - y0] = std::max(rowR[y - y0], x);
+            colT[x - x0] = std::min(colT[x - x0], y);
+            colB[x - x0] = std::max(colB[x - x0], y);
+        }
+        // how thick each side is, and whether it is there all along
+        auto run = [&](int x, int y, int sx, int sy) {
+            int n = 0;
+            while (x >= 0 && x < dx && y >= 0 && y < dy && mask[y * dx + x]) {
+                n++;
+                x += sx;
+                y += sy;
+            }
+            return n;
+        };
+        int aslant = std::max(3, (int)(dx * 0.08f));
+        std::vector<int> thick[4];
+        int nRows = 0;
+        int nCols = 0;
+        for (int y = h / 10; y < h - h / 10; y++) {
+            if (rowR[y] < 0) {
+                continue;
+            }
+            if (rowL[y] - x0 <= aslant) {
+                thick[0].push_back(run(rowL[y], y + y0, 1, 0));
+            }
+            if (x1 - rowR[y] <= aslant) {
+                thick[1].push_back(run(rowR[y], y + y0, -1, 0));
+            }
+            nRows++;
+        }
+        for (int x = w / 10; x < w - w / 10; x++) {
+            if (colB[x] < 0) {
+                continue;
+            }
+            if (colT[x] - y0 <= aslant) {
+                thick[2].push_back(run(x + x0, colT[x], 0, 1));
+            }
+            if (y1 - colB[x] <= aslant) {
+                thick[3].push_back(run(x + x0, colB[x], 0, -1));
+            }
+            nCols++;
+        }
+        bool isFrame = nRows > h * 0.6f && nCols > w * 0.6f;
+        int depth[4];
+        for (int i = 0; i < 4; i++) {
+            isFrame = isFrame && (float)thick[i].size() >= (i < 2 ? h : w) * 0.6f;
+            int t = Median(thick[i], 0);
+            isFrame = isFrame && t <= std::max(3.0f, dx * 0.03f);
+            depth[i] = t + t / 2 + 1;
+        }
+        if (!isFrame) {
+            continue;
+        }
+        int corner = (int)(dx * 0.09f); // often with an ornament of its own
+        std::vector<int> line;
+        for (int at : spot) {
+            int x = at % dx;
+            int y = at / dx;
+            bool atCorner = (x - x0 < corner || x1 - x < corner) && (y - y0 < corner || y1 - y < corner);
+            // measured from the bounding box as well, for where a side is missing
+            bool atSide = (x - rowL[y - y0] < depth[0] && x - x0 <= aslant) ||
+                          (rowR[y - y0] - x < depth[1] && x1 - x <= aslant) ||
+                          (y - colT[x - x0] < depth[2] && y - y0 <= aslant) ||
+                          (colB[x - x0] - y < depth[3] && y1 - y <= aslant);
+            if (atCorner || atSide) {
+                line.push_back(at);
+            }
+        }
+        // Text that hangs together can have four straight sides as well, but few of
+        // its pixels are there. An old book's text often touches its frame.
+        if ((float)line.size() < (float)spot.size() * 0.3f) {
+            continue;
+        }
+        for (int at : line) {
+            mask[at] = 0;
+        }
+        float top = (float)(Median(colT, y0) + depth[2]);
+        float bottom = (float)(Median(colB, y1) + 1 - depth[3]);
+        if (!frame.found) {
+            frame.outer[0] = x0;
+            frame.outer[1] = y0;
+            frame.outer[2] = x1 + 1;
+            frame.outer[3] = y1 + 1;
+        }
+        frame.top = frame.found ? std::max(frame.top, top) : top;
+        frame.bottom = frame.found ? std::min(frame.bottom, bottom) : bottom;
+        frame.found = true;
+        return true;
+    }
+    return false;
+}
+
+static void RemoveFrames(std::vector<uint8_t>& mask, int dx, int dy, Frame& frame) {
+    // some are double
+    for (int i = 0; i < 3 && RemoveFrame(mask, dx, dy, frame); i++) {
+    }
+}
+
+// RemoveBorders, but text that runs up to the page's edge stays: something
+// small with more ink right beside it.
+static void RemoveDirtyEdges(std::vector<uint8_t>& mask, int dx, int dy) {
+    std::vector<uint8_t> before = mask;
+    RemoveBorders(mask, dx, dy);
+    int maxSize = std::max(4, (int)(dx * 0.05f));
+    int near = std::max(3, (int)(dx * 0.03f));
+    std::vector<int> spot;
+    for (int start = 0; start < (int)mask.size(); start++) {
+        if (!before[start] || mask[start]) {
+            continue;
+        }
+        spot.assign(1, start);
+        before[start] = 0;
+        int x0 = dx;
+        int x1 = 0;
+        int y0 = dy;
+        int y1 = 0;
+        for (size_t i = 0; i < spot.size(); i++) {
+            int x = spot[i] % dx;
+            int y = spot[i] / dx;
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x);
+            y0 = std::min(y0, y);
+            y1 = std::max(y1, y);
+            for (int yy = std::max(0, y - 1); yy <= std::min(dy - 1, y + 1); yy++) {
+                for (int xx = std::max(0, x - 1); xx <= std::min(dx - 1, x + 1); xx++) {
+                    int at = yy * dx + xx;
+                    if (before[at] && !mask[at]) {
+                        before[at] = 0;
+                        spot.push_back(at);
+                    }
+                }
+            }
+        }
+        if (x1 - x0 >= dx / 2 && y1 - y0 >= dy / 2) {
+            // a dark border stays near the edges; a table or a drawing doesn't
+            int rim = dx / 8;
+            auto nInside = std::count_if(spot.begin(), spot.end(), [&](int at) {
+                int x = at % dx;
+                int y = at / dx;
+                return x >= rim && x < dx - rim && y >= rim && y < dy - rim;
+            });
+            if ((float)nInside > (float)spot.size() * 0.3f) {
+                for (int at : spot) {
+                    mask[at] = 1;
+                    before[at] = 1;
+                }
+            }
+            continue;
+        }
+        if (x1 - x0 >= maxSize || y1 - y0 >= maxSize) {
+            continue;
+        }
+        bool hasNeighbor = false;
+        for (int y = y0; y <= y1 && !hasNeighbor; y++) {
+            for (int x = std::max(0, x0 - near); x <= std::min(dx - 1, x1 + near); x++) {
+                hasNeighbor = hasNeighbor || mask[y * dx + x];
+            }
+        }
+        if (hasNeighbor) {
+            for (int at : spot) {
+                mask[at] = 1;
+                before[at] = 1;
+            }
+        }
+    }
+}
+
+// paints over what was cleared from the mask, with its faint rim
+static void PaintCleared(const std::vector<uint8_t>& before, const std::vector<uint8_t>& mask, int paper,
+                         TrimImage& image) {
+    int dx = image.dx;
+    int dy = image.dy;
+    for (int i = 0; i < dx * dy; i++) {
+        if (!before[i] || mask[i]) {
+            continue;
+        }
+        int x = i % dx;
+        int y = i / dx;
+        for (int yy = std::max(0, y - 1); yy <= std::min(dy - 1, y + 1); yy++) {
+            for (int xx = std::max(0, x - 1); xx <= std::min(dx - 1, x + 1); xx++) {
+                if (!mask[yy * dx + xx]) {
+                    image.lum[(size_t)yy * dx + xx] = (uint8_t)paper;
+                }
+            }
+        }
+    }
+}
+
+// the paper's own shade, so a yellowed scan is not all ink
+static int PaperOfScan(const TrimImage& image) {
+    int histogram[256] = {};
+    for (uint8_t l : image.lum) {
+        histogram[l]++;
+    }
+    float needed = (float)(image.dx * image.dy) * 0.85f;
+    int sum = 0;
+    for (int i = 0; i < 256; i++) {
+        sum += histogram[i];
+        if ((float)sum >= needed) {
+            return i;
+        }
+    }
+    return 255;
+}
+
 // False if the page can't be judged: blank, dark paper, or mostly a picture.
-static bool FindEdgeBands(const TrimImage& image, std::vector<uint8_t>& rows, InkBand& header, InkBand& footer) {
+static bool FindInk(const TrimImage& image, int paper, std::vector<uint8_t>& mask) {
+    int threshold = std::min(225, paper - 28);
+    int nPixels = image.dx * image.dy;
+    int nInk = 0;
+    mask.assign(nPixels, 0);
+    for (int i = 0; i < nPixels; i++) {
+        if (image.lum[i] < threshold) {
+            mask[i] = 1;
+            nInk++;
+        }
+    }
+    return paper >= 145 && nInk >= 12 && (float)nInk < (float)nPixels * 0.55f;
+}
+
+// Looks for a library's stamp: faint ink in a corner, larger than any letter.
+// Paints over it in `image`; the caller decides if it is one.
+static int RemoveFaintCorners(const std::vector<uint8_t>& mask, int paper, TrimImage& image) {
+    int dx = image.dx;
+    int dy = image.dy;
+    int histogram[256] = {};
+    int nInk = 0;
+    for (int i = 0; i < dx * dy; i++) {
+        if (mask[i]) {
+            histogram[image.lum[i]]++;
+            nInk++;
+        }
+    }
+    int dark = 0;
+    for (int sum = 0; dark < 255; dark++) {
+        sum += histogram[dark];
+        if ((float)sum >= (float)nInk * 0.1f) {
+            break;
+        }
+    }
+    int faint = dark + (int)((float)(paper - dark) * 0.45f);
+    int cornerDx = (int)(dx * 0.3f);
+    int cornerDy = (int)(dx * 0.3f);
+    struct Corner {
+        int n = 0;
+        int x0 = 1 << 20;
+        int x1 = -1;
+        int y0 = 1 << 20;
+        int y1 = -1;
+    };
+    Corner corners[4];
+    std::vector<uint8_t> seen(mask.size());
+    std::vector<int> spot;
+    for (int start = 0; start < dx * dy; start++) {
+        int sx = start % dx;
+        int sy = start / dx;
+        bool atSide = sx < cornerDx || sx >= dx - cornerDx;
+        if (!mask[start] || seen[start] || !atSide || (sy >= cornerDy && sy < dy - cornerDy)) {
+            continue;
+        }
+        spot.assign(1, start);
+        seen[start] = 1;
+        int darkest = 255;
+        for (size_t i = 0; i < spot.size(); i++) {
+            int x = spot[i] % dx;
+            int y = spot[i] / dx;
+            darkest = std::min(darkest, (int)image.lum[spot[i]]);
+            for (int yy = std::max(0, y - 1); yy <= std::min(dy - 1, y + 1); yy++) {
+                for (int xx = std::max(0, x - 1); xx <= std::min(dx - 1, x + 1); xx++) {
+                    int at = yy * dx + xx;
+                    if (mask[at] && !seen[at]) {
+                        seen[at] = 1;
+                        spot.push_back(at);
+                    }
+                }
+            }
+        }
+        // letters have a darker core than their rim
+        if (darkest <= faint || spot.size() < 6) {
+            continue;
+        }
+        Corner& c = corners[(sx >= dx / 2 ? 1 : 0) + (sy >= dy / 2 ? 2 : 0)];
+        for (int at : spot) {
+            c.n++;
+            c.x0 = std::min(c.x0, at % dx);
+            c.x1 = std::max(c.x1, at % dx);
+            c.y0 = std::min(c.y0, at / dx);
+            c.y1 = std::max(c.y1, at / dx);
+        }
+    }
+    int res = 0;
+    int slack = std::max(2, dx / 50);
+    for (int i = 0; i < 4; i++) {
+        const Corner& c = corners[i];
+        int w = c.x1 - c.x0;
+        int h = c.y1 - c.y0;
+        if (c.n < dx / 4 || std::min(w, h) < dx * 0.08f) {
+            continue;
+        }
+        res |= 1 << i;
+        for (int y = std::max(0, c.y0 - slack); y <= std::min(dy - 1, c.y1 + slack); y++) {
+            for (int x = std::max(0, c.x0 - slack); x <= std::min(dx - 1, c.x1 + slack); x++) {
+                uint8_t& l = image.lum[(size_t)y * dx + x];
+                if (l > faint) {
+                    l = (uint8_t)paper;
+                }
+            }
+        }
+    }
+    return res;
+}
+
+// False if the page can't be judged
+static bool FindEdgeBands(const TrimImage& image, int paper, std::vector<uint8_t>& rows, InkBand& header,
+                          InkBand& footer) {
     int dx = image.dx;
     int dy = image.dy;
     if (dx < 64 || dy < 64) {
         return false;
     }
     int nPixels = dx * dy;
-    int histogram[256] = {};
-    for (uint8_t l : image.lum) {
-        histogram[l]++;
-    }
-    // the paper's own shade, so a yellowed scan is not all ink
-    int paper = 255;
-    int sum = 0;
-    for (int i = 0; i < 256; i++) {
-        sum += histogram[i];
-        if (sum >= nPixels * 0.85f) {
-            paper = i;
-            break;
-        }
-    }
-    int threshold = std::min(225, paper - 28);
     Ink ink;
     ink.dx = dx;
     ink.dy = dy;
-    ink.mask.resize(nPixels);
+    if (!FindInk(image, paper, ink.mask)) {
+        return false;
+    }
     ink.left.assign(dy, dx);
     ink.right.assign(dy, -1);
     std::vector<uint8_t> inked(dy);
-    int nInk = 0;
-    for (int y = 0; y < dy; y++) {
-        for (int x = 0; x < dx; x++) {
-            if (image.lum[y * dx + x] < threshold) {
-                ink.mask[y * dx + x] = 1;
-                nInk++;
-            }
-        }
-    }
-    if (paper < 145 || nInk < 12 || nInk >= nPixels * 0.55f) {
-        return false;
-    }
     RemoveSpecks(ink.mask, dx, dy);
     rows.assign(dy, 0);
     for (int i = 0; i < nPixels; i++) {
@@ -877,6 +1262,48 @@ static std::vector<InkBand> KeepCommon(const std::vector<InkBand>& bands, SameFn
 
 static bool IsKnown(const InkBand& band, SameFn same, const std::vector<InkBand>& known) {
     return band.found && std::any_of(known.begin(), known.end(), [&](const InkBand& k) { return same(band, k); });
+}
+
+// A line or two outside a frame around the text, if they weren't found already:
+// they can be drawn rather than text.
+void TrimScanner::HideOutsideFrame(const Page& p, TrimPage& out) {
+    constexpr float kMaxDy = 0.06f;
+    float top;
+    float bottom;
+    float from = out.frameTop;
+    float to = out.frameBottom;
+    float limitTop = out.hasHeader ? out.limitTop : 0;
+    float limitBottom = out.hasFooter ? out.limitBottom : 1;
+    bool above = limitTop < from && InkBetween(p.inkRows, 1.0f, limitTop, from, &top, &bottom) && bottom - top < kMaxDy;
+    bool below =
+        limitBottom > to && InkBetween(p.inkRows, 1.0f, to, limitBottom, &top, &bottom) && bottom - top < kMaxDy;
+    limitTop = above ? from : limitTop;
+    limitBottom = below ? to : limitBottom;
+    if ((!above && !below) || !InkBetween(p.inkRows, 1.0f, limitTop, limitBottom, &top, &bottom)) {
+        return;
+    }
+    if (above) {
+        out.hasHeader = 1;
+        out.limitTop = limitTop;
+        out.top = top;
+    }
+    if (below) {
+        out.hasFooter = 1;
+        out.limitBottom = limitBottom;
+        out.bottom = bottom;
+        if (!out.hasFootnote) {
+            out.noteHasFooter = 1;
+            out.noteBottom = bottom;
+            out.noteLimitBottom = limitBottom;
+        }
+    }
+    // what is on the other side stays as it is
+    if (!out.hasHeader) {
+        out.top = std::min(top, out.top);
+    }
+    if (!out.hasFooter) {
+        out.bottom = std::max(bottom, out.bottom);
+    }
 }
 
 void TrimScanner::FindLooks(std::vector<TrimPage>& out) const {
@@ -978,10 +1405,12 @@ static TrimImage Shrink(const TrimImage& image) {
 // Where the page differs from its paper. minInk: a row with fewer such pixels
 // doesn't count (dust). darker: only what is darker by that much.
 static bool FindContent(const TrimImage& image, int paper, int contrast, bool darker, int minInk, TrimPage& out,
-                        std::vector<uint8_t>& rows) {
+                        std::vector<uint8_t>& rows, std::vector<uint16_t>& rowsLeft, std::vector<uint16_t>& rowsRight) {
     int dx = image.dx;
     int dy = image.dy;
     rows.assign(dy, 0);
+    rowsLeft.assign(dy, 0);
+    rowsRight.assign(dy, 0);
     int left = dx;
     int right = -1;
     int top = -1;
@@ -1008,6 +1437,8 @@ static bool FindContent(const TrimImage& image, int paper, int contrast, bool da
             continue;
         }
         rows[y] = longest >= dx * 0.1f ? kRuleRow : kInkRow;
+        rowsLeft[y] = (uint16_t)rowLeft;
+        rowsRight[y] = (uint16_t)(rowRight + 1);
         top = top < 0 ? y : top;
         bottom = y;
         left = std::min(left, rowLeft);
@@ -1023,21 +1454,86 @@ static bool FindContent(const TrimImage& image, int paper, int contrast, bool da
     return out.hasContent;
 }
 
-void TrimScanner::AddPage(const std::vector<TrimChar>& chars, const TrimImage& image, float pageDy, bool isScan) {
+// a cleaned page, small
+void TrimScanner::LookAtScan(const TrimImage& image, int paper, bool isScan, bool noText, Look& out) {
+    if (isScan) {
+        std::vector<uint8_t> sorted = image.lum;
+        auto nth = sorted.begin() + (size_t)(sorted.size() * 0.9);
+        std::nth_element(sorted.begin(), nth, sorted.end());
+        int bright = *nth;
+        int contrast = std::min(48, bright - 24);
+        TrimPage ink = out.found;
+        std::vector<uint8_t> rows;
+        int minInk = std::max(2, (int)(image.dx * 0.01f));
+        out.dx = image.dx;
+        if (FindContent(image, bright, contrast, true, minInk, ink, rows, out.rowLeft, out.rowRight) &&
+            ink.contentBottom - ink.contentTop < 0.97f) {
+            // a pixel of slack, so a stroke's faint edge is not clipped
+            float sx = 1.0f / image.dx;
+            float sy = 1.0f / image.dy;
+            ink.left = std::max(0.0f, ink.left - sx);
+            ink.right = std::min(1.0f, ink.right + sx);
+            ink.contentTop = std::max(0.0f, ink.contentTop - sy);
+            ink.contentBottom = std::min(1.0f, ink.contentBottom + sy);
+            out.found = ink;
+            out.inkRows = rows;
+        } else {
+            // all picture, or blank: leave its height alone
+            TrimPage whole;
+            whole.hasContent = 1;
+            whole.left = ink.hasContent ? ink.left : 0;
+            whole.right = ink.hasContent ? ink.right : 1;
+            out.found = whole;
+            out.inkRows.assign(image.dy, 1);
+        }
+    }
+    if (noText) {
+        std::vector<uint8_t> rows;
+        out.looked = FindEdgeBands(image, paper, rows, out.header, out.footer);
+        if (out.looked) {
+            out.inkRows = rows;
+        }
+    }
+}
+
+void TrimScanner::AddPage(const std::vector<TrimChar>& chars, const TrimImage& pageImage, float pageDy, bool isScan) {
     pages.emplace_back();
     Page& p = pages.back();
     p.dy = std::max(1.0f, pageDy);
-    if (image.dx < 8 || image.dy < 8 || image.lum.size() < (size_t)image.dx * image.dy) {
+    if (pageImage.dx < 8 || pageImage.dy < 8 || pageImage.lum.size() < (size_t)pageImage.dx * pageImage.dy) {
         return;
     }
     p.lines = CollectLines(chars, p.dy);
+    TrimImage image = pageImage;
+    Frame frame;
+    auto setFrame = [&p, &frame](int dx, int dy) {
+        if (frame.found && !p.hasFrame) {
+            p.hasFrame = true;
+            for (int i = 0; i < 4; i++) {
+                p.outer[i] = (float)frame.outer[i] / (float)(i % 2 ? dy : dx);
+            }
+            p.found.frameTop = frame.top / (float)dy;
+            p.found.frameBottom = frame.bottom / (float)dy;
+        }
+    };
     if (!isScan) {
         int histogram[256] = {};
         for (uint8_t l : image.lum) {
             histogram[l]++;
         }
         int paper = (int)(std::max_element(histogram, histogram + 256) - histogram);
-        FindContent(image, paper, 8, false, 1, p.found, p.inkRows);
+        std::vector<uint8_t> mask(image.lum.size());
+        for (size_t i = 0; i < mask.size(); i++) {
+            mask[i] = std::abs(paper - image.lum[i]) > 8;
+        }
+        std::vector<uint8_t> before = mask;
+        RemoveFrames(mask, image.dx, image.dy, frame);
+        if (frame.found) {
+            PaintCleared(before, mask, paper, image);
+        }
+        setFrame(image.dx, image.dy);
+        p.dx = image.dx;
+        FindContent(image, paper, 8, false, 1, p.found, p.inkRows, p.rowLeft, p.rowRight);
         // content from edge to edge says nothing: a background, or a picture
         isScan = p.found.hasContent && p.found.contentBottom - p.found.contentTop >= 0.97f;
     }
@@ -1046,43 +1542,98 @@ void TrimScanner::AddPage(const std::vector<TrimChar>& chars, const TrimImage& i
         return;
     }
     TrimImage small = Shrink(image);
-    if (isScan) {
-        std::vector<uint8_t> sorted = small.lum;
-        auto nth = sorted.begin() + (size_t)(sorted.size() * 0.9);
-        std::nth_element(sorted.begin(), nth, sorted.end());
-        int paper = *nth;
-        int contrast = std::min(48, paper - 24);
-        TrimPage ink;
-        std::vector<uint8_t> rows;
-        int minInk = std::max(2, (int)(small.dx * 0.01f));
-        if (FindContent(small, paper, contrast, true, minInk, ink, rows) &&
-            ink.contentBottom - ink.contentTop < 0.97f) {
-            // a pixel of slack, so a stroke's faint edge is not clipped
-            float sx = 1.0f / small.dx;
-            float sy = 1.0f / small.dy;
-            ink.left = std::max(0.0f, ink.left - sx);
-            ink.right = std::min(1.0f, ink.right + sx);
-            ink.contentTop = std::max(0.0f, ink.contentTop - sy);
-            ink.contentBottom = std::min(1.0f, ink.contentBottom + sy);
-            p.found = ink;
-            p.inkRows = rows;
-        } else {
-            // all picture, or blank: leave it alone
-            p.found = TrimPage();
-            p.found.hasContent = 1;
-            p.inkRows.assign(small.dy, 1);
+    int paper = PaperOfScan(small);
+    std::vector<uint8_t> mask;
+    if (!isScan || !FindInk(small, paper, mask)) {
+        LookAtScan(small, paper, isScan, noText, p);
+        return;
+    }
+    std::vector<uint8_t> before = mask;
+    RemoveFrames(mask, small.dx, small.dy, frame);
+    setFrame(small.dx, small.dy);
+    RemoveSpecks(mask, small.dx, small.dy);
+    RemoveDirtyEdges(mask, small.dx, small.dy);
+    PaintCleared(before, mask, paper, small);
+    TrimImage unstamped = small;
+    p.stamps = RemoveFaintCorners(mask, paper, unstamped);
+    if (p.stamps) {
+        p.unstamped.emplace_back();
+        p.unstamped[0].found = p.found;
+        p.unstamped[0].hasFrame = p.hasFrame;
+        std::copy(p.outer, p.outer + 4, p.unstamped[0].outer);
+        LookAtScan(unstamped, paper, isScan, noText, p.unstamped[0]);
+    }
+    LookAtScan(small, paper, isScan, noText, p);
+}
+
+// Faint ink in the same corner of most pages is a library's stamp, put on the
+// scans; on a few, somebody's note.
+void TrimScanner::RemoveStamps() {
+    int nCorner[4] = {};
+    int nScans = 0;
+    for (const Page& p : pages) {
+        nScans += p.looked ? 1 : 0;
+        for (int i = 0; i < 4; i++) {
+            nCorner[i] += (p.stamps >> i) & 1;
         }
     }
-    if (noText) {
-        std::vector<uint8_t> rows;
-        p.looked = FindEdgeBands(small, rows, p.header, p.footer);
-        if (p.looked) {
-            p.inkRows = rows;
+    int known = 0;
+    for (int i = 0; i < 4; i++) {
+        known |= nCorner[i] >= 4 && nCorner[i] * 5 >= nScans * 3 ? 1 << i : 0;
+    }
+    for (Page& p : pages) {
+        if (!p.unstamped.empty() && (p.stamps & ~known) == 0) {
+            (Look&)p = p.unstamped[0];
         }
+        p.unstamped.clear();
+        p.stamps = 0;
     }
 }
 
-std::vector<TrimPage> TrimScanner::Finish() const {
+// A frame is on most of a document's pages. On a few, it is the outline of a
+// table, which belongs to the text.
+bool TrimScanner::KeepFrames() {
+    auto n = std::count_if(pages.begin(), pages.end(), [](const Page& p) { return p.hasFrame; });
+    if (n * 5 >= PageCount() * 2) {
+        return true;
+    }
+    for (Page& p : pages) {
+        if (p.hasFrame) {
+            TrimPage& f = p.found;
+            f.frameTop = 0;
+            f.frameBottom = 1;
+            f.left = std::min(f.left, p.outer[0]);
+            f.right = std::max(f.right, p.outer[2]);
+            f.contentTop = std::min(f.contentTop, p.outer[1]);
+            f.contentBottom = std::max(f.contentBottom, p.outer[3]);
+        }
+    }
+    return false;
+}
+
+void TrimScanner::FindSides(const Look& look, float top, float bottom, float* leftOut, float* rightOut) {
+    *leftOut = look.found.left;
+    *rightOut = look.found.right;
+    int dy = (int)look.rowLeft.size();
+    int left = look.dx;
+    int right = 0;
+    int y1 = std::min(dy, (int)ceilf(bottom * (float)dy));
+    for (int y = std::max(0, (int)(top * (float)dy)); y < y1; y++) {
+        if (look.rowRight[y] > look.rowLeft[y]) {
+            left = std::min(left, (int)look.rowLeft[y]);
+            right = std::max(right, (int)look.rowRight[y]);
+        }
+    }
+    if (right > left) {
+        float slack = 1.0f / (float)look.dx;
+        *leftOut = std::max(look.found.left, (float)left / (float)look.dx - slack);
+        *rightOut = std::min(look.found.right, (float)right / (float)look.dx + slack);
+    }
+}
+
+std::vector<TrimPage> TrimScanner::Finish() {
+    RemoveStamps();
+    bool isFramed = KeepFrames();
     std::vector<TrimPage> res;
     Common common;
     RunningBands(&common.headerDy, &common.footerDy);
@@ -1121,6 +1672,30 @@ std::vector<TrimPage> TrimScanner::Finish() const {
         res.push_back(page);
     }
     FindLooks(res);
+    for (int i = 0; i < PageCount(); i++) {
+        TrimPage& p = res[i];
+        if (p.frameTop > 0 && PageCount() > 1) {
+            HideOutsideFrame(pages[i], p);
+        }
+        FindSides(pages[i], p.top, p.bottom, &p.bodyLeft, &p.bodyRight);
+        if (pages[i].hasFrame && !isFramed) {
+            // the table's outline is part of the body
+            const float* outer = pages[i].outer;
+            p.bodyLeft = std::min(p.bodyLeft, outer[0]);
+            p.bodyRight = std::max(p.bodyRight, outer[2]);
+            if (p.hasHeader && p.limitTop <= outer[1]) {
+                p.top = std::min(p.top, outer[1]);
+            }
+            if (p.hasFooter && p.limitBottom >= outer[3]) {
+                p.bottom = std::max(p.bottom, outer[3]);
+            }
+        }
+        p.noteLeft = p.bodyLeft;
+        p.noteRight = p.bodyRight;
+        if (p.hasFootnote) {
+            FindSides(pages[i], p.top, p.noteBottom, &p.noteLeft, &p.noteRight);
+        }
+    }
     return res;
 }
 
@@ -1134,17 +1709,28 @@ void GetTrim(const TrimPage& page, int pageIdx, int pageCount, float pageDy, boo
     float pad = 6.0f / pageDy;
     float top = std::max(0.0f, page.contentTop - pad);
     float bottom = std::min(1.0f, page.contentBottom + pad);
+    float shownTop = page.contentTop;
+    float shownBottom = page.contentBottom;
     if (hideHeaderFooter) {
         bool keepNote = page.hasFootnote && !hideFootnotes;
         // the padding stops short of the header / footer it leaves out
         if (page.hasHeader) {
             top = std::max(top, std::max(page.top - pad, std::min(page.limitTop, page.top)));
+            shownTop = page.top;
         }
         if (keepNote ? page.noteHasFooter : page.hasFooter) {
             float b = keepNote ? page.noteBottom : page.bottom;
             float limit = keepNote ? page.noteLimitBottom : page.limitBottom;
             bottom = std::min(bottom, std::min(b + pad, std::max(limit, b)));
+            shownBottom = b;
         }
+    }
+    // nor does it show a bit of a frame
+    if (shownTop >= page.frameTop) {
+        top = std::max(top, page.frameTop);
+    }
+    if (shownBottom <= page.frameBottom) {
+        bottom = std::min(bottom, page.frameBottom);
     }
     // a document opens on the top of its first page and ends at the bottom of
     // its last
@@ -1158,4 +1744,59 @@ void GetTrim(const TrimPage& page, int pageIdx, int pageCount, float pageDy, boo
         *topOut = top;
         *bottomOut = bottom;
     }
+}
+
+void GetSides(const TrimPage& page, int pageIdx, int pageCount, bool hideHeaderFooter, bool hideFootnotes, float* left,
+              float* right) {
+    // GetTrim shows the first page's header and the last one's footer
+    bool isWhole = (pageIdx <= 0 && page.hasHeader) || (pageIdx >= pageCount - 1 && page.hasFooter);
+    bool keepNote = page.hasFootnote && !hideFootnotes;
+    *left = page.left;
+    *right = page.right;
+    if (hideHeaderFooter && !isWhole) {
+        *left = keepNote ? page.noteLeft : page.bodyLeft;
+        *right = keepNote ? page.noteRight : page.bodyRight;
+    }
+    if (!page.hasContent || !(*right > *left)) {
+        *left = 0;
+        *right = 1;
+    }
+    // a few words on an empty page are not blown up
+    constexpr float kMinWidth = 0.3f;
+    if (*right - *left < kMinWidth) {
+        float x = std::clamp((*left + *right - kMinWidth) / 2, 0.0f, 1.0f - kMinWidth);
+        *left = x;
+        *right = x + kMinWidth;
+    }
+}
+
+float GetSteadyWidth(const std::vector<TrimPage>& pages, const std::vector<float>& pageDx, bool hideHeaderFooter,
+                     bool hideFootnotes) {
+    std::vector<float> widths;
+    std::vector<float> all;
+    int n = (int)std::min(pages.size(), pageDx.size());
+    for (int i = 0; i < n; i++) {
+        float left;
+        float right;
+        GetSides(pages[i], i, n, hideHeaderFooter, hideFootnotes, &left, &right);
+        if (!pages[i].hasContent || pageDx[i] <= 0) {
+            continue;
+        }
+        all.push_back((right - left) * pageDx[i]);
+        // a few words, or a picture of the whole page
+        if (right - left >= 0.18f && right - left <= 0.98f) {
+            widths.push_back(all.back());
+        }
+    }
+    if (widths.size() * 5 < all.size()) {
+        widths = all;
+    }
+    if (widths.empty()) {
+        return 0;
+    }
+    std::sort(widths.begin(), widths.end());
+    size_t last = widths.size() - 1;
+    float most = widths[last * 4 / 5];
+    // a little more, if that takes in nearly all of them
+    return std::max(most, std::min(widths[last * 19 / 20], most * 1.06f));
 }

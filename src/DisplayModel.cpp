@@ -434,9 +434,7 @@ static void SmartMarginScanFinishedUi(SmartMarginScan* s) {
         // bitmaps rendered before the crop was known are of the untrimmed
         // page and would be blitted as-is into the trimmed slots
         gRenderCache->FreeForDisplayModel(dm);
-        ScrollState state = dm->GetScrollState();
-        dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-        dm->SetScrollState(state);
+        dm->RelayoutKeepingPlace();
         if (dm->cb) {
             dm->cb->SmartMarginScanProgress(dm, 1, 1);
             dm->cb->Repaint();
@@ -590,10 +588,52 @@ PointF DisplayModel::PageCropOffset(int pageNo, float zoom) const {
     return PointF(displayDev.x - mediaDev.x, displayDev.y - mediaDev.y);
 }
 
+// Whether the scan knows where the pages' text is. It is the same scan as the
+// smart margins', and the Android reader's Smart width goes by it as well.
+bool DisplayModel::HasSmartSides() const {
+    return IsSmartWidthZoom(zoomVirtual) && len(trimPages) == PageCount();
+}
+
+// The part of the page Smart Width fits to the window: without the dirt at the
+// edges of a scan, and without what smart margins hide.
+RectF DisplayModel::SmartWidthBox(int pageNo) const {
+    RectF box = PageMediaBox(pageNo);
+    const TrimPage& page = trimPages[pageNo - 1];
+    bool hideHf = gGlobalPrefs->smartMargins && gGlobalPrefs->smartHeaderFooter;
+    float left;
+    float right;
+    GetSides(page, pageNo - 1, PageCount(), hideHf, gGlobalPrefs->hideFootnotes, &left, &right);
+    float top = page.hasContent ? page.contentTop : 0;
+    float bottom = page.hasContent ? page.contentBottom : 1;
+    return RectF(box.x + left * box.dx, box.y + top * box.dy, (right - left) * box.dx, (bottom - top) * box.dy);
+}
+
+void DisplayModel::FindSteadyWidth() {
+    smartSteadyDx = 0;
+    if (!HasSmartSides() || !gGlobalPrefs->smartWidthSameTextSize) {
+        return;
+    }
+    std::vector<TrimPage> pages;
+    std::vector<float> pageDx;
+    for (int i = 0; i < len(trimPages); i++) {
+        pages.push_back(trimPages[i]);
+        pageDx.push_back(PageMediaBox(i + 1).dx);
+    }
+    bool hideHf = gGlobalPrefs->smartMargins && gGlobalPrefs->smartHeaderFooter;
+    smartSteadyDx = GetSteadyWidth(pages, pageDx, hideHf, gGlobalPrefs->hideFootnotes);
+}
+
 SizeF DisplayModel::PageSizeAfterRotation(int pageNo, bool fitToContent) const {
     PageInfo* pageInfo = GetPageInfo(pageNo);
     ReportIf(!pageInfo);
 
+    if (fitToContent && HasSmartSides()) {
+        SizeF size = engine->Transform(SmartWidthBox(pageNo), pageNo, 1.0, rotation).Size();
+        if (rotation % 180 == 0) {
+            size.dx = std::max(size.dx, smartSteadyDx);
+        }
+        return size;
+    }
     if (fitToContent && pageInfo->contentBox.IsEmpty()) {
         pageInfo->contentBox = engine->PageContentBox(pageNo);
         if (pageInfo->contentBox.IsEmpty()) {
@@ -1008,7 +1048,8 @@ float DisplayModel::ZoomRealFromVirtualForPage(float zoomVirtual, int pageNo) co
 
             RectF mbox = PageMediaBox(i);
             RectF pageBox = engine->Transform(mbox, i, 1.0, rotation);
-            RectF contentBox = engine->Transform(pageInfo->contentBox, i, 1.0, rotation);
+            RectF contentBox =
+                engine->Transform(HasSmartSides() ? SmartWidthBox(i) : pageInfo->contentBox, i, 1.0, rotation);
             if (contentBox.IsEmpty()) {
                 contentBox = pageBox;
             }
@@ -1114,8 +1155,29 @@ void DisplayModel::CalcZoomReal(float newZoomVirtual) {
     ReportIf(!IsValidZoom(newZoomVirtual));
     zoomVirtual = newZoomVirtual;
     int nPages = PageCount();
-    if ((kZoomFitWidth == newZoomVirtual) || (kZoomFitHeight == newZoomVirtual) || (kZoomFitPage == newZoomVirtual) ||
-        (kZoomShrinkToFit == newZoomVirtual) || (kZoomFitByOrientation == newZoomVirtual)) {
+    // more than this is of no use on almost empty pages
+    constexpr float kMaxContentZoom = 8.0f;
+    if (IsSmartWidthZoom(newZoomVirtual) && len(trimPages) != nPages) {
+        StartSmartMarginScan();
+    }
+    FindSteadyWidth();
+    if (HasSmartSides() && IsSingle(GetDisplayMode())) {
+        // every page has its own zoom, whichever is in view, so that the text
+        // doesn't change size while reading
+        zoomReal = (float)HUGE_VAL;
+        for (int pageNo = 1; pageNo <= nPages; pageNo++) {
+            PageInfo* pi = GetPageInfo(pageNo);
+            pi->zoomReal = std::min(ZoomRealFromVirtualForPage(newZoomVirtual, pageNo), kMaxContentZoom);
+            if (pi->isShown) {
+                zoomReal = std::min(zoomReal, pi->zoomReal);
+            }
+        }
+        if (zoomReal == (float)HUGE_VAL) {
+            zoomReal = GetPageInfo(1)->zoomReal;
+        }
+    } else if ((kZoomFitWidth == newZoomVirtual) || (kZoomFitHeight == newZoomVirtual) ||
+               (kZoomFitPage == newZoomVirtual) || (kZoomShrinkToFit == newZoomVirtual) ||
+               (kZoomFitByOrientation == newZoomVirtual)) {
         /* we want the same zoom for all pages, so use the smallest zoom
            across the pages so that the largest page fits. In most documents
            all pages are the same size anyway */
@@ -1147,8 +1209,7 @@ void DisplayModel::CalcZoomReal(float newZoomVirtual) {
                 }
             }
         }
-        // limit zooming in to 800% on almost empty pages
-        newZoom = std::min(newZoom, 8.0f);
+        newZoom = std::min(newZoom, kMaxContentZoom);
         if (IsSmartWidthZoom(newZoomVirtual)) {
             zoomReal = newZoom;
         } else {
@@ -1180,7 +1241,7 @@ float DisplayModel::GetZoomReal(int pageNo) const {
         return pageInfo->zoomReal;
     }
     if (IsSingle(mode)) {
-        return ZoomRealFromVirtualForPage(zoomVirtual, pageNo);
+        return HasSmartSides() ? GetPageInfo(pageNo)->zoomReal : ZoomRealFromVirtualForPage(zoomVirtual, pageNo);
     }
     pageNo = FirstPageInARowNo(pageNo, ColumnsFromDisplayMode(mode), IsBookView(mode));
     if (pageNo == PageCount() || pageNo == 1 && IsBookView(mode)) {
@@ -1207,6 +1268,7 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
     layoutSmartMargins = gGlobalPrefs->smartMargins;
     layoutSmartHeaderFooter = gGlobalPrefs->smartHeaderFooter;
     layoutHideFootnotes = gGlobalPrefs->hideFootnotes;
+    layoutSameTextSize = gGlobalPrefs->smartWidthSameTextSize;
 
     bool needHScroll = false;
     bool needVScroll = false;
@@ -1234,6 +1296,12 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
             // the trimmed box, so the blank band is not laid out at all
             layoutPage->mediaBox = PageDisplayBox(pageNo);
             layoutPage->zoomReal = GetZoomReal(pageNo);
+            if (HasSmartSides()) {
+                float zoom = layoutPage->zoomReal;
+                RectF page = engine->Transform(layoutPage->mediaBox, pageNo, zoom, rotation);
+                RectF text = engine->Transform(SmartWidthBox(pageNo), pageNo, zoom, rotation);
+                layoutPage->shiftX = (int)roundf((page.x + page.dx / 2) - (text.x + text.dx / 2));
+            }
         }
 
         DocumentLayoutParams params;
@@ -1675,16 +1743,28 @@ RectF DisplayModel::GetContentBox(int pageNo) const {
     if (!pageInfo) {
         return cbox;
     }
-    if (pageInfo->contentBox.IsEmpty()) {
-        pageInfo->contentBox = engine->PageContentBox(pageNo);
+    if (HasSmartSides()) {
+        cbox = SmartWidthBox(pageNo);
+    } else {
+        if (pageInfo->contentBox.IsEmpty()) {
+            pageInfo->contentBox = engine->PageContentBox(pageNo);
+        }
+        cbox = pageInfo->contentBox;
     }
-    cbox = pageInfo->contentBox;
     float zoom = pageInfo->zoomReal;
     // TODO: must be a better way
     if (zoom == 0) {
         zoom = zoomReal;
     }
-    return engine->Transform(cbox, pageNo, zoom, rotation);
+    cbox = engine->Transform(cbox, pageNo, zoom, rotation);
+    if (cbox.IsEmpty()) {
+        return cbox;
+    }
+    // from the corner of what is shown of the page
+    PointF crop = PageCropOffset(pageNo, zoom);
+    float x = std::max(cbox.x - crop.x, 0.0f);
+    float y = std::max(cbox.y - crop.y, 0.0f);
+    return RectF(x, y, cbox.dx, cbox.dy);
 }
 
 /* get the (screen) coordinates of the point where a page's actual
@@ -2486,6 +2566,22 @@ void DisplayModel::SetScrollState(const ScrollState& state) {
         logf("  newPt:  %d,%d\n", newPt.x, newPt.y);
     }
     GoToPage(state.page, newPt.y, false, newPt.x);
+    stableNavPoint.suppress = false;
+}
+
+void DisplayModel::RelayoutKeepingPlace() {
+    ScrollState state = GetScrollState();
+    if (!IsSmartWidthZoom(zoomVirtual)) {
+        Relayout(zoomVirtual, rotation);
+        SetScrollState(state);
+        return;
+    }
+    // GoToPage puts the text in the middle, and goes to the top of the page
+    ReadingAnchor anchor = NoteReadingAnchor(this);
+    Relayout(zoomVirtual, rotation);
+    stableNavPoint.suppress = true;
+    GoToPage(state.page, 0, false);
+    RestoreReadingAnchor(this, anchor);
     stableNavPoint.suppress = false;
 }
 

@@ -115,10 +115,8 @@ void RelayoutAllDocuments() {
         if (!dm) {
             continue;
         }
-        ScrollState state = dm->GetScrollState();
         dm->InvalidateSmartMargins(false);
-        dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-        dm->SetScrollState(state);
+        dm->RelayoutKeepingPlace();
         w->RedrawAll(true);
     }
 }
@@ -377,6 +375,18 @@ const SettingRow kReadingRows[] = {
                 RelayoutAllDocuments();
             },
         .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
+    },
+    {
+        .kind = RowKind::Toggle,
+        .title = "Same text size on every page",
+        .detail = "Smart width: narrow pages keep the scale of the rest",
+        .getBool = []() { return gGlobalPrefs->smartWidthSameTextSize; },
+        .setBool =
+            [](bool on) {
+                gGlobalPrefs->smartWidthSameTextSize = on;
+                SaveSettings();
+                RelayoutAllDocuments();
+            },
     },
     {
         .kind = RowKind::Toggle,

@@ -183,6 +183,9 @@ struct DisplayModel : DocController {
     float zoomBeforeSmartWidth = 0.0f;
     bool layoutSmartHeaderFooter = false;
     bool layoutHideFootnotes = true;
+    bool layoutSameTextSize = true;
+    // the width in points that Smart Width fits to the window; 0: each page's own
+    float smartSteadyDx = 0.0f;
     // Manual header/footer trim, as a fraction of each page's height. Set in
     // the "Trim headers & footers" dialog and remembered per document. Unlike
     // the automatic trim this needs nothing from the page - no text, no content
@@ -261,6 +264,8 @@ struct DisplayModel : DocController {
 
     ScrollState GetScrollState();
     void SetScrollState(const ScrollState& state);
+    // for when settings or a finished scan change how the pages are laid out
+    void RelayoutKeepingPlace();
 
     void CopyNavHistory(DisplayModel& orig);
 
@@ -285,6 +290,9 @@ struct DisplayModel : DocController {
     void RenderVisibleParts();
     void AddNavPoint();
     RectF GetContentBox(int pageNo) const;
+    bool HasSmartSides() const;
+    RectF SmartWidthBox(int pageNo) const;
+    void FindSteadyWidth();
     void CalcZoomReal(float zoomVirtual);
     void GoToPage(int pageNo, int scrollY, bool addNavPt = false, int scrollX = -1);
     bool GoToPrevPage(int scrollY);

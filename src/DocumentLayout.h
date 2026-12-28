@@ -17,6 +17,9 @@ struct DocumentLayoutPage {
     float visibleRatio = 0;
     float zoomReal = 1;
     bool isShown = false;
+    // how far right of its place the page goes, so that the text of all pages is
+    // in the middle although their margins differ (Smart Width)
+    int shiftX = 0;
 };
 
 struct DocumentLayoutParams {

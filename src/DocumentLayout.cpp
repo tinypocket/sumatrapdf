@@ -186,7 +186,8 @@ void DocumentLayout::Relayout(const DocumentLayoutParams& newParams) {
             pageInARow++;
         }
         ReportIf(pageInARow >= dimofi(columnMaxWidth));
-        columnMaxWidth[pageInARow] = std::max(columnMaxWidth[pageInARow], pos.dx);
+        int neededDx = columns == 1 ? pos.dx + 2 * std::abs(page->shiftX) : pos.dx;
+        columnMaxWidth[pageInARow] = std::max(columnMaxWidth[pageInARow], neededDx);
 
         page->pos = pos;
         pageInARow++;
@@ -234,7 +235,7 @@ void DocumentLayout::Relayout(const DocumentLayoutParams& newParams) {
             pageInARow++;
         }
         if (columns == 1) {
-            page->pos.x = pageOffX + ((columnMaxWidth[0] - page->pos.dx) / 2);
+            page->pos.x = pageOffX + ((columnMaxWidth[0] - page->pos.dx) / 2) + page->shiftX;
         } else if (pageInARow == 0) {
             page->pos.x = pageOffX + columnMaxWidth[0] - page->pos.dx;
         } else {
