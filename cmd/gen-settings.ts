@@ -1461,6 +1461,12 @@ const globalPrefs: Field[] = [
     "if true, smart margins also crops a running header and footer (a page number or a title repeated in the same place on most pages), trimming more of each page. Has no effect unless SmartMargins is true",
   ).ver("3.8"),
   field(
+    "HideFootnotes",
+    Bool,
+    true,
+    "if true, a footnote that stands alone at the bottom of a page is cropped like a footer. If false, footnotes stay visible. Has no effect unless SmartMargins is true",
+  ).ver("3.8"),
+  field(
     "TwoRowTabs",
     Bool,
     false,

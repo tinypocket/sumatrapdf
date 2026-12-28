@@ -334,6 +334,14 @@ constexpr int kSmartMarginGapDy = 12;
 // more than one page: a single page cannot tell a header apart from the first
 // line of a paragraph.
 
+// How a line starts, if that is how footnotes start.
+enum class NoteMark : u8 {
+    None,
+    Number, // a plain number and then words: could be a page number and a title
+    Symbol, // an asterisk or a dagger
+    Raised, // a raised number: nothing else starts like that
+};
+
 // One horizontal band of text on a page, in page (unrotated, unzoomed) space.
 struct TextLine {
     float top = 0.0f;
@@ -347,6 +355,8 @@ struct TextLine {
     u32 hash = 2166136261u;
     int nLetters = 0;
     bool hasDigit = false;
+    // the line starts as a footnote does; only looked for near the page's end
+    NoteMark mark = NoteMark::None;
 };
 
 constexpr u32 kPageNumberKey = 0x9e3779b9u;
@@ -383,6 +393,68 @@ static bool SameBand(const TextLine& a, const TextLine& b) {
     constexpr float kBandTol = 3.0f;
     return fabsf(a.top - b.top) <= kBandTol && fabsf(a.bottom - b.bottom) <= kBandTol;
 }
+
+struct LineChar {
+    int c = 0;
+    Rect r;
+};
+
+static bool IsRaisedDigit(int c) {
+    return c == 0xb9 || c == 0xb2 || c == 0xb3 || c == 0x2070 || (c >= 0x2074 && c <= 0x2079);
+}
+
+static bool IsNoteSymbol(int c) {
+    return c == '*' || c == 0x2020 || c == 0x2021 || c == 0xa7 || c == 0xb6 || c == 0x2217;
+}
+
+// `chars` are the line's characters. The Android reader (RunningText.kt,
+// noteMark) has the same rules.
+static NoteMark FindNoteMark(Vec<LineChar>& chars) {
+    VecSort(chars, [](const LineChar* a, const LineChar* b) -> int { return a->r.x - b->r.x; });
+    int n = len(chars);
+    int i = 0;
+    if (i < n && (chars[i].c == '(' || chars[i].c == '[')) {
+        i++;
+    }
+    if (i >= n) {
+        return NoteMark::None;
+    }
+    if (IsRaisedDigit(chars[i].c)) {
+        return NoteMark::Raised;
+    }
+    if (IsNoteSymbol(chars[i].c)) {
+        return NoteMark::Symbol;
+    }
+    int nDigits = 0;
+    while (i + nDigits < n && chars[i + nDigits].c >= '0' && chars[i + nDigits].c <= '9') {
+        nDigits++;
+    }
+    if (nDigits == 0 || nDigits > 3) {
+        return NoteMark::None;
+    }
+    // where the letters stand; the middle one, as some hang below the line
+    Vec<float> bottoms;
+    Vec<float> heights;
+    for (const LineChar& lc : chars) {
+        if (lc.c < 0x10000 && IsCharAlphaW((WCHAR)lc.c)) {
+            bottoms.Append((float)(lc.r.y + lc.r.dy));
+            heights.Append((float)lc.r.dy);
+        }
+    }
+    if (len(bottoms) < 2) {
+        return NoteMark::None;
+    }
+    auto cmp = [](const float* a, const float* b) -> int { return *a < *b ? -1 : (*a > *b ? 1 : 0); };
+    VecSort(bottoms, cmp);
+    VecSort(heights, cmp);
+    float baseline = bottoms[len(bottoms) / 2];
+    float height = heights[len(heights) / 2];
+    const Rect& digit = chars[i].r;
+    bool raised = (float)(digit.y + digit.dy) + height * 0.15f <= baseline;
+    return raised ? NoteMark::Raised : NoteMark::Number;
+}
+
+constexpr int kMaxNoteLines = 8; // from the page's end up
 
 // Group a page's per-codepoint boxes into lines. Boxes whose vertical spans
 // overlap belong to the same line; anything smaller than a hair is dropped so
@@ -455,6 +527,33 @@ static void CollectTextLines(EngineBase* engine, int pageNo, Vec<TextLine>& out)
     }
     for (TextLine& line : out) {
         FinishLineKey(line);
+    }
+    int firstMarked = std::max(0, len(out) - kMaxNoteLines);
+    if (firstMarked >= len(out)) {
+        return;
+    }
+    Vec<Vec<LineChar>*> lineChars;
+    for (int i = firstMarked; i < len(out); i++) {
+        lineChars.Append(new Vec<LineChar>());
+    }
+    byteIdx = 0;
+    for (int i = 0; i < nCodepoints; i++) {
+        int c = byteIdx < text.len ? Utf8CodepointNext(text, byteIdx) : 0;
+        Rect r = coords[i];
+        if (c <= 0 || r.dy <= 0 || r.dx <= 0 || (c < 0x10000 && iswspace((wint_t)c))) {
+            continue;
+        }
+        for (int k = 0; k < len(lineChars); k++) {
+            const TextLine& line = out[firstMarked + k];
+            if ((float)r.y >= line.top && (float)(r.y + r.dy) <= line.bottom) {
+                lineChars[k]->Append({c, r});
+                break;
+            }
+        }
+    }
+    for (int k = 0; k < len(lineChars); k++) {
+        out[firstMarked + k].mark = FindNoteMark(*lineChars[k]);
+        delete lineChars[k];
     }
 }
 
@@ -723,12 +822,63 @@ static bool IsRepeatedLine(const TextLine& line, const Vec<RepeatedLine>& repeat
     return false;
 }
 
+// Is the wording of `line`, on page `page`, also at that height near the end of
+// another page? `lines` and `starts` as in FindRepeatedEdgeLines.
+static bool IsOnAnotherPage(const TextLine& line, int page, const Vec<TextLine>& lines, const Vec<int>& starts) {
+    for (int p = 0; p + 1 < len(starts); p++) {
+        if (p == page) {
+            continue;
+        }
+        for (int i = std::max(starts[p], starts[p + 1] - kMaxRepeatedEdgeLines); i < starts[p + 1]; i++) {
+            if (lines[i].key == line.key && fabsf(lines[i].top - line.top) <= 3.0f) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The last footnote line among those of page `page` taken for a footer (from
+// firstFooter to the page's end), or -1. footerTop: where the document-wide
+// footer band starts.
+static int FindFootnote(const Vec<TextLine>& lines, int firstFooter, float footerTop, int page,
+                        const Vec<TextLine>& allLines, const Vec<int>& starts) {
+    int found = -1;
+    for (int i = firstFooter; i < len(lines); i++) {
+        const TextLine& line = lines[i];
+        if (line.key == 0 || line.key == kPageNumberKey) {
+            continue; // no words: a page number, however it is written
+        }
+        // the lines above it that follow each other closely are the same note,
+        // which can start further up
+        int start = i;
+        while (start > 0 && start > i - kMaxNoteLines && lines[start].mark == NoteMark::None &&
+               lines[start].top - lines[start - 1].bottom < (lines[start].bottom - lines[start].top) * 0.9f) {
+            start--;
+        }
+        NoteMark mark = lines[start].mark;
+        if (mark == NoteMark::None || (mark == NoteMark::Number && lines[start].top >= footerTop)) {
+            continue;
+        }
+        // "12 The Title" is a footer when the title is on other pages too; a
+        // raised number is a note even if it says "Ibid." like the last one
+        bool sure = mark == NoteMark::Raised && start == i;
+        if (sure || !IsOnAnotherPage(line, page, allLines, starts)) {
+            found = i;
+        }
+    }
+    return found;
+}
+
 // Engine-only, so the background scan can run it off the UI thread. hfTopPt /
 // hfBottomPt are the document-wide running bands (0 when there are none);
 // repeatedTop / repeatedBottom the lines that repeat word for word at the top /
-// bottom of many pages (FindRepeatedEdgeLines).
+// bottom of many pages (FindRepeatedEdgeLines). allLines / starts are every
+// page's lines, which tell a footnote from a footer; with keepFootnotes one is
+// part of the body.
 static bool ComputePageBody(EngineBase* engine, int pageNo, const Vec<TextLine>& lines, float hfTopPt, float hfBottomPt,
                             const Vec<RepeatedLine>& repeatedTop, const Vec<RepeatedLine>& repeatedBottom,
+                            const Vec<TextLine>& allLines, const Vec<int>& starts, bool keepFootnotes,
                             DisplayModel::PageBody* out) {
     *out = DisplayModel::PageBody();
     RectF media = engine->PageMediabox(pageNo);
@@ -784,6 +934,15 @@ static bool ComputePageBody(EngineBase* engine, int pageNo, const Vec<TextLine>&
     if (!out->hasFooter && last > first && IsLoneEdgeLine(lines, last, true, media)) {
         out->hasFooter = true;
         last--;
+    }
+    if (out->hasFooter && last >= 0) {
+        float bandTop = hfBottomPt > 0.0f ? footerTop : FLT_MAX;
+        int note = FindFootnote(lines, last + 1, bandTop, pageNo - 1, allLines, starts);
+        out->hasFootnote = note >= 0;
+        if (out->hasFootnote && keepFootnotes) {
+            last = note;
+            out->hasFooter = last < n - 1;
+        }
     }
     if (first < 0 || last < first) {
         return false; // the whole page looked like header/footer: do not crop it
@@ -964,7 +1123,8 @@ constexpr u32 kSmartCacheMagic = 0x314d5343; // "CSM1"
 // footers version 1 missed
 // 3: headers and footers of scanned pages are found by their look
 // 5: blank text no longer counts as content
-constexpr u32 kSmartCacheVersion = 5;
+// 6: footnotes are told from footers
+constexpr u32 kSmartCacheVersion = 6;
 
 struct SmartMarginCacheHeader {
     u32 magic;
@@ -1174,6 +1334,13 @@ static void AddScanBodies(SmartMarginScan* s, const Vec<ScanPage>& pages, const 
             e.limitBottom = media.y + body.footerTop * media.dy;
             e.state = 2;
         }
+        // a footer under a footnote that stays; not one the footnote is in
+        float footerTop = media.y + body.footerTop * media.dy;
+        if (body.hasFooter && e.hasFootnote && !e.noteHasFooter && footerTop >= e.noteLimitBottom) {
+            e.noteHasFooter = true;
+            e.noteBottom = media.y + body.bottom * media.dy;
+            e.noteLimitBottom = footerTop;
+        }
     }
 }
 
@@ -1243,7 +1410,8 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
                 }
             }
         }
-        if (ComputePageBody(s->engine, pageNo, lines, s->hfTopPt, s->hfBottomPt, repeatedTop, repeatedBottom, &body)) {
+        if (ComputePageBody(s->engine, pageNo, lines, s->hfTopPt, s->hfBottomPt, repeatedTop, repeatedBottom, allLines,
+                            starts, false, &body)) {
             entry.state = 2;
             entry.hasHeader = body.hasHeader;
             entry.hasFooter = body.hasFooter;
@@ -1251,6 +1419,14 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
             entry.bottom = body.bottom;
             entry.limitTop = body.limitTop;
             entry.limitBottom = body.limitBottom;
+            DisplayModel::PageBody noted;
+            entry.hasFootnote = body.hasFootnote;
+            if (body.hasFootnote && ComputePageBody(s->engine, pageNo, lines, s->hfTopPt, s->hfBottomPt, repeatedTop,
+                                                    repeatedBottom, allLines, starts, true, &noted)) {
+                entry.noteHasFooter = noted.hasFooter;
+                entry.noteBottom = noted.bottom;
+                entry.noteLimitBottom = noted.limitBottom;
+            }
         } else {
             entry.state = 1;
         }
@@ -1262,12 +1438,14 @@ static void SmartMarginScanThread(SmartMarginScan* s) {
     AddScanBodies(s, scanPages, scanPageNos);
     int nHeaders = 0;
     int nFooters = 0;
+    int nFootnotes = 0;
     for (const DisplayModel::PageBodyCache& e : s->results) {
         nHeaders += e.hasHeader ? 1 : 0;
         nFooters += e.hasFooter ? 1 : 0;
+        nFootnotes += e.hasFootnote ? 1 : 0;
     }
-    logf("smart margins: scanned %d pages in %.0f ms, %d with a header, %d with a footer\n", s->nPages,
-         TimeSinceInMs(timer), nHeaders, nFooters);
+    logf("smart margins: scanned %d pages in %.0f ms, %d with a header, %d with a footer, %d with a footnote\n",
+         s->nPages, TimeSinceInMs(timer), nHeaders, nFooters, nFootnotes);
     SaveSmartMarginCache(s);
     uitask::Post(MkFunc0<SmartMarginScan>(SmartMarginScanFinishedUi, s), "SmartMarginScanFinished");
 }
@@ -1287,11 +1465,13 @@ void DisplayModel::StartSmartMarginScan() const {
     RunAsync(MkFunc0<SmartMarginScan>(SmartMarginScanThread, s), "SmartMarginScan");
 }
 
-void DisplayModel::InvalidateSmartMargins() {
-    smartScanGen++;
-    smartScanRunning = false;
-    smartHfChecked = false;
-    pageBodies.Reset();
+void DisplayModel::InvalidateSmartMargins(bool rescan) {
+    if (rescan) {
+        smartScanGen++;
+        smartScanRunning = false;
+        smartHfChecked = false;
+        pageBodies.Reset();
+    }
     // tiles rendered for the old crop don't fit the new page slots: the page
     // came out scaled and clipped until a zoom change re-rendered it
     gRenderCache->FreeForDisplayModel(this);
@@ -1315,6 +1495,12 @@ bool DisplayModel::PageBodyBand(int pageNo, PageBody* out) const {
     out->hasFooter = c.hasFooter;
     out->limitTop = c.limitTop;
     out->limitBottom = c.limitBottom;
+    out->hasFootnote = c.hasFootnote;
+    if (c.hasFootnote && !gGlobalPrefs->hideFootnotes) {
+        out->hasFooter = c.noteHasFooter;
+        out->bottom = c.noteBottom;
+        out->limitBottom = c.noteLimitBottom;
+    }
     return true;
 }
 
@@ -2077,6 +2263,7 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
     rotation = NormalizeRotation(newRotation);
     layoutSmartMargins = gGlobalPrefs->smartMargins;
     layoutSmartHeaderFooter = gGlobalPrefs->smartHeaderFooter;
+    layoutHideFootnotes = gGlobalPrefs->hideFootnotes;
 
     bool needHScroll = false;
     bool needVScroll = false;

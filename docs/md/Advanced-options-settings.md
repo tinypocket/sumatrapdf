@@ -1089,6 +1089,11 @@ SmartMargins = false
 ; page. Has no effect unless SmartMargins is true (introduced in version 3.8)
 SmartHeaderFooter = false
 
+; if true, a footnote that stands alone at the bottom of a page is cropped like
+; a footer. If false, footnotes stay visible. Has no effect unless SmartMargins
+; is true (introduced in version 3.8)
+HideFootnotes = true
+
 ; if true, a tab's label wraps onto a second line instead of being cut short
 ; with an ellipsis, so more of a long filename is readable. Makes the tab strip
 ; taller (introduced in version 3.8)

@@ -2768,6 +2768,7 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     constexpr int kOverflowRescanMargins = 5;
     constexpr int kOverflowPhoneLayout = 6;
     constexpr int kOverflowSmartWidth = 7;
+    constexpr int kOverflowHideFootnotes = 8;
 
     HMENU popup = CreatePopupMenu();
     // a compact phone-layout bar has no room for its view toggles; they come
@@ -2809,6 +2810,11 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     uint hfFlags =
         MF_STRING | (hf ? MF_CHECKED : MF_UNCHECKED) | (hasDoc && on ? MF_ENABLED : (MF_DISABLED | MF_GRAYED));
     AppendMenuW(popup, hfFlags, kOverflowSmartHeaderFooter, L"Smart header && footer");
+    // plain smart margins take a lone line at the page's end too, so this goes
+    // with them and not with the header and footer
+    uint fnFlags = MF_STRING | (gGlobalPrefs->hideFootnotes ? MF_CHECKED : MF_UNCHECKED) |
+                   (hasDoc && on ? MF_ENABLED : (MF_DISABLED | MF_GRAYED));
+    AppendMenuW(popup, fnFlags, kOverflowHideFootnotes, L"Hide footnotes too");
     // what the scan found is remembered per document; this reads the pages again
     uint rescan = (hasDoc && on) ? MF_ENABLED : (MF_DISABLED | MF_GRAYED);
     AppendMenuW(popup, MF_STRING | rescan, kOverflowRescanMargins, L"Rescan margins");
@@ -2870,6 +2876,8 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
         gGlobalPrefs->smartMargins = !gGlobalPrefs->smartMargins;
     } else if (cmd == kOverflowSmartHeaderFooter) {
         gGlobalPrefs->smartHeaderFooter = !gGlobalPrefs->smartHeaderFooter;
+    } else if (cmd == kOverflowHideFootnotes) {
+        gGlobalPrefs->hideFootnotes = !gGlobalPrefs->hideFootnotes;
     } else {
         return;
     }
@@ -2883,8 +2891,8 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
         }
         ScrollState state = dm->GetScrollState();
         // the bands depend on the header/footer pref; the layout restarts
-        // the scan
-        dm->InvalidateSmartMargins();
+        // the scan. It finds footnotes whether or not they are to be hidden.
+        dm->InvalidateSmartMargins(cmd != kOverflowHideFootnotes);
         dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
         dm->SetScrollState(state);
         w->RedrawAll(true);

@@ -108,14 +108,14 @@ void SaveAndRefresh() {
 
 // every page's laid-out size changes (smart margins and the like): relayout
 // and put each view back where it was, as the top bar's toggles do
-void RelayoutAllDocuments() {
+void RelayoutAllDocuments(bool rescan = true) {
     for (MainWindow* w : gWindows) {
         DisplayModel* dm = w->AsFixed();
         if (!dm) {
             continue;
         }
         ScrollState state = dm->GetScrollState();
-        dm->InvalidateSmartMargins();
+        dm->InvalidateSmartMargins(rescan);
         dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
         dm->SetScrollState(state);
         w->RedrawAll(true);
@@ -231,17 +231,16 @@ TempStr AppearanceSummary() {
 
 // --- Reading
 
-const char* const kLayoutChoices[] = {"Automatic",  "Single page",       "Facing",
-                                      "Book view",  "Continuous",        "Continuous facing",
-                                      "Continuous book view"};
+const char* const kLayoutChoices[] = {"Automatic",         "Single page",         "Facing", "Book view", "Continuous",
+                                      "Continuous facing", "Continuous book view"};
 
-const DisplayMode kLayoutModes[] = {DisplayMode::Automatic,      DisplayMode::SinglePage,
-                                    DisplayMode::Facing,         DisplayMode::BookView,
-                                    DisplayMode::Continuous,     DisplayMode::ContinuousFacing,
-                                    DisplayMode::ContinuousBookView};
+const DisplayMode kLayoutModes[] = {
+    DisplayMode::Automatic,         DisplayMode::SinglePage, DisplayMode::Facing,
+    DisplayMode::BookView,          DisplayMode::Continuous, DisplayMode::ContinuousFacing,
+    DisplayMode::ContinuousBookView};
 
-const char* const kZoomChoices[] = {"Fit page", "Fit width", "Fit content", "Smart width",
-                                    "Actual size", "50%", "75%", "125%", "150%", "200%"};
+const char* const kZoomChoices[] = {"Fit page", "Fit width", "Fit content", "Smart width", "Actual size",
+                                    "50%",      "75%",       "125%",        "150%",        "200%"};
 const float kZoomValues[] = {kZoomFitPage, kZoomFitWidth, kZoomFitContent, kZoomSmartWidth, kZoomActualSize,
                              50.f,         75.f,          125.f,           150.f,           200.f};
 
@@ -344,6 +343,19 @@ const SettingRow kReadingRows[] = {
                 gGlobalPrefs->smartHeaderFooter = on;
                 SaveSettings();
                 RelayoutAllDocuments();
+            },
+        .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
+    },
+    {
+        .kind = RowKind::Toggle,
+        .title = "Hide footnotes too",
+        .detail = "Turn off to keep footnotes at the bottom of a page visible",
+        .getBool = []() { return gGlobalPrefs->hideFootnotes; },
+        .setBool =
+            [](bool on) {
+                gGlobalPrefs->hideFootnotes = on;
+                SaveSettings();
+                RelayoutAllDocuments(false);
             },
         .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
     },
@@ -468,7 +480,8 @@ const SettingRow kLibraryRows[] = {
                     // one click would otherwise wipe the list: the old dialog
                     // at least had Cancel
                     uint mb = MB_OKCANCEL | MB_ICONWARNING | MbRtlReadingMaybe();
-                    int res = MessageBoxW(GetActiveWindow(), L"Turning this off clears the list of recent files and their pictures.",
+                    int res = MessageBoxW(GetActiveWindow(),
+                                          L"Turning this off clears the list of recent files and their pictures.",
                                           L"Remember opened files", mb);
                     if (res != IDOK) {
                         return;
@@ -589,10 +602,10 @@ Str RowDetail(const SettingRow& r) {
 // what a click landed on
 enum class HitKind {
     None,
-    Group,   // a group in the left list
-    Row,     // a whole row (switch, choice, action)
-    Minus,   // a stepper's -
-    Plus,    // a stepper's +
+    Group, // a group in the left list
+    Row,   // a whole row (switch, choice, action)
+    Minus, // a stepper's -
+    Plus,  // a stepper's +
 };
 
 struct Hit {
@@ -829,8 +842,7 @@ void SettingsWnd::Paint(HDC hdcWin) {
         HdcDrawText(hdc, Str(r.title), title, DT_SINGLELINE | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS, titleFont);
         Rect detail{x, title.y + title.dy + DpiScale(hwnd, 2), textDx, DpiScale(hwnd, 20)};
         SetTextColor(hdc, muted);
-        HdcDrawText(hdc, RowDetail(r), detail, DT_SINGLELINE | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS,
-                    detailFont);
+        HdcDrawText(hdc, RowDetail(r), detail, DT_SINGLELINE | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS, detailFont);
         if (i < g.nRows - 1) {
             HdcFillRect(hdc, Rect{x, y + rowDy - 1, dx, 1}, ThemeEdgeColor());
         }

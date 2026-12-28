@@ -180,6 +180,7 @@ struct DisplayModel : DocController {
     // its third tap goes back to (0 when there is none to go back to)
     float zoomBeforeSmartWidth = 0.0f;
     bool layoutSmartHeaderFooter = false;
+    bool layoutHideFootnotes = true;
     // Manual header/footer trim, as a fraction of each page's height. Set in
     // the "Trim headers & footers" dialog and remembered per document. Unlike
     // the automatic trim this needs nothing from the page - no text, no content
@@ -212,6 +213,8 @@ struct DisplayModel : DocController {
         // blank padding kept around the body must not reach back into it
         float limitTop = 0.0f;
         float limitBottom = 0.0f;
+        // what was taken for a footer is, or has in it, a footnote
+        bool hasFootnote = false;
     };
     bool PageBodyBand(int pageNo, PageBody* out) const;
     // Per-page bands are found by extracting each page's text, which is far
@@ -230,13 +233,21 @@ struct DisplayModel : DocController {
         // the engine's content box, which is as slow to get as the text and
         // so comes from the same scan (PageInfo::contentBox is set from it)
         RectF contentBox{};
+        // With hasFootnote, the same for when footnotes are to stay visible:
+        // whether a footer is left under the footnote, and where the body, now
+        // with the footnote, ends. Both are kept so the switch needs no scan.
+        bool hasFootnote = false;
+        bool noteHasFooter = false;
+        float noteBottom = 0.0f;
+        float noteLimitBottom = 0.0f;
     };
     mutable Vec<PageBodyCache> pageBodies;
     mutable int smartScanGen = 0;
     mutable bool smartScanRunning = false;
     void StartSmartMarginScan() const;
-    // prefs changed: forget the bands; the next layout starts a fresh scan
-    void InvalidateSmartMargins();
+    // prefs changed: forget the bands; the next layout starts a fresh scan.
+    // Without rescan only what was rendered for the old crop is dropped.
+    void InvalidateSmartMargins(bool rescan = true);
 
     Rect GetViewPort() const;
     bool IsHScrollbarVisible() const;

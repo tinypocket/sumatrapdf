@@ -4094,7 +4094,8 @@ void LoadModelIntoTab(WindowTab* tab) {
     // layout up to date before the first paint.
     if (DisplayModel* dm = win->AsFixed()) {
         if (dm->layoutSmartMargins != gGlobalPrefs->smartMargins ||
-            dm->layoutSmartHeaderFooter != gGlobalPrefs->smartHeaderFooter) {
+            dm->layoutSmartHeaderFooter != gGlobalPrefs->smartHeaderFooter ||
+            dm->layoutHideFootnotes != gGlobalPrefs->hideFootnotes) {
             gRenderCache->FreeForDisplayModel(dm);
             ScrollState state = dm->GetScrollState();
             dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
