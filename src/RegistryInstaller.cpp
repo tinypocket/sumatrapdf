@@ -135,9 +135,8 @@ bool WriteUninstallerRegistryInfo(HKEY hkey, bool allUsers, Str installDir) {
     ok &= LoggedWriteRegStr(hkey, regPathUninst, "UninstallString", uninstallCmdLine);
     TempStr uninstallCmdLineSilent = str::JoinTemp(uninstallCmdLine, StrL(" -silent"));
     ok &= LoggedWriteRegStr(hkey, regPathUninst, "QuietUninstallString", uninstallCmdLineSilent);
-    ok &= LoggedWriteRegStr(hkey, regPathUninst, "URLInfoAbout", "https://www.sumatrapdfreader.org/");
-    ok &= LoggedWriteRegStr(hkey, regPathUninst, "URLUpdateInfo",
-                            "https://www.sumatrapdfreader.org/docs/Version-history.html");
+    ok &= LoggedWriteRegStr(hkey, regPathUninst, "URLInfoAbout", "https://github.com/tinypocket/sumatrapdf");
+    ok &= LoggedWriteRegStr(hkey, regPathUninst, "URLUpdateInfo", "https://github.com/tinypocket/sumatrapdf/releases");
     if (!ok) {
         log("WriteUninstallerRegistryInfo() failed\n");
     }

@@ -901,7 +901,7 @@ const globalPrefs: Field[] = [
     "RestoreSessionDefaultMigrated",
     Bool,
     false,
-    "whether the SumatraPDF+ no-session-restore default has been applied",
+    "whether the NektarPDF no-session-restore default has been applied",
   )
     .ver("3.8")
     .internal(),
@@ -1401,7 +1401,7 @@ const globalPrefs: Field[] = [
     "UpdateFeedURL",
     Str,
     "https://github.com/tinypocket/sumatrapdf/releases/latest/download/update-check.txt",
-    "private update manifest URL; when set, it replaces the public update feed and update installers must use the same URL origin. SumatraPDF+ defaults it to this fork's GitHub releases so update checks are self-hosted",
+    "private update manifest URL; when set, it replaces the public update feed and update installers must use the same URL origin. NektarPDF defaults it to this fork's GitHub releases so update checks are self-hosted",
   ).ver("3.8"),
   field(
     "BrowserHomePage",
@@ -2056,8 +2056,8 @@ body {
 <p>You can change the look and behavior of
 <a href="https://www.sumatrapdfreader.org/">SumatraPDF</a>
 by editing the file <code>SumatraPDF-settings.txt</code>. The file is stored in
-<code>%LOCALAPPDATA%\\SumatraPDF+</code> directory for the installed version or in the
-same directory as <code>SumatraPDF+.exe</code> executable for the portable version.</p>
+<code>%LOCALAPPDATA%\\NektarPDF</code> directory for the installed version or in the
+same directory as <code>NektarPDF.exe</code> executable for the portable version.</p>
 
 <p>Use the menu item <code>Settings -> Advanced Settings...</code> to open the settings file
 with your default text editor.</p>

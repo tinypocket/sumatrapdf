@@ -24,7 +24,7 @@ For .ts / .js / .json / .md files, the equivalent is `bunx prettier --write <fil
 
 Never commit changes automatically. Always wait for explicit command to commit changes.
 
-Releasing the SumatraPDF+ fork ("bump" = commit, version bump, build, package, smoke test, push, publish) is written up in `docs/release-process.md`. Build and package with `bun cmd/package-sumatrapdf-plus.ts` rather than invoking msbuild four times by hand.
+Releasing the NektarPDF fork ("bump" = commit, version bump, build, package, smoke test, push, publish) is written up in `docs/release-process.md`. Build and package with `bun cmd/package-sumatrapdf-plus.ts` rather than invoking msbuild four times by hand.
 
 Before changing UI code that tracks a mode, gesture, load or lifecycle (touch views, the in-app browser, Library, top bar, side panel, scrolling, updates), read `docs/state-machines.md`: it lists which state machines are explicit, which are still implicit with known bugs, and the rules (one phase enum, serials not pointers, a reset on capture loss, distinct timer ids).
 

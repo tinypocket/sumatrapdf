@@ -129,7 +129,9 @@ static bool IsOwnedByLiveProcess(DWORD pid) {
         WCHAR exe[MAX_PATH]{};
         DWORD n = dimof(exe);
         if (QueryFullProcessImageNameW(h, 0, exe, &n)) {
-            alive = str::ContainsI(ToUtf8Temp(WStr(exe, (int)n)), StrL("SumatraPDF"));
+            // by file name: debug builds and older versions are called SumatraPDF
+            TempStr name = path::GetBaseNameTemp(ToUtf8Temp(WStr(exe, (int)n)));
+            alive = str::ContainsI(name, StrL("SumatraPDF")) || str::ContainsI(name, StrL("NektarPDF"));
         }
     }
     CloseHandle(h);
@@ -286,7 +288,7 @@ void RecoveryBeforeLoad(HWND hwndParent, Str path) {
         TempStr name = path::GetBaseNameTemp(path);
         TempStr instr = fmt(_TRA("Restore unsaved changes to '%s'?").s, name);
         Str content = _TRA(
-            "SumatraPDF+ closed before the changes made to this PDF (drawings, highlights and other "
+            "NektarPDF closed before the changes made to this PDF (drawings, highlights and other "
             "annotations) were saved. They were kept and can be put back now.");
         if (len(info.fileStamp) > 0 && !str::Eq(info.fileStamp, FileStampTemp(path))) {
             // something else changed the file since: restoring brings back the
@@ -356,7 +358,7 @@ void RecoveryOfferAtStartup(MainWindow* win) {
     }
     Str instr = len(paths) == 1 ? _TRA("Restore unsaved changes from last time?")
                                 : _TRA("Restore unsaved changes to these PDFs from last time?");
-    TempStr content = fmt("%s\n%s", _TRA("SumatraPDF+ closed before these changes were saved:"), ToStr(names));
+    TempStr content = fmt("%s\n%s", _TRA("NektarPDF closed before these changes were saved:"), ToStr(names));
     RestoreChoice choice = AskRestore(win->hwndFrame, instr, content);
     logf("recovery: offered %d document(s) at startup, choice %d\n", len(paths), (int)choice);
     if (choice == RestoreChoice::Later) {

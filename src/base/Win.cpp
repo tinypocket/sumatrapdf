@@ -967,6 +967,16 @@ HRESULT CLSIDFromString(Str lpsz, LPCLSID pclsid) {
 //--- environment / errors / paths
 
 TempStr GetSpecialFolderTemp(int csidl, bool createIfMissing) {
+#if defined(DEBUG)
+    // tests of the installer: every folder is one inside this one
+    WCHAR testRoot[MAX_PATH]{};
+    DWORD nRoot = GetEnvironmentVariableW(L"NEKTAR_TEST_ROOT", testRoot, dimof(testRoot));
+    if (nRoot > 0 && nRoot < dimof(testRoot)) {
+        TempStr testDir = path::JoinTemp(ToUtf8Temp(testRoot), fmt("%d", csidl & 0xff));
+        dir::CreateAll(testDir);
+        return testDir;
+    }
+#endif
     if (createIfMissing) {
         csidl = csidl | CSIDL_FLAG_CREATE;
     }
@@ -3131,6 +3141,15 @@ void RunNonElevated(Str exePath) {
     TempStr cmd;
     TempStr explorerPath;
     WCHAR buf[MAX_PATH] = {};
+#if defined(DEBUG)
+    // a program started by Explorer doesn't get our environment, and with it
+    // the folders of the test
+    if (GetEnvironmentVariableW(L"NEKTAR_TEST_ROOT", nullptr, 0) > 0) {
+        HANDLE hTest = LaunchProcessInDir(exePath);
+        SafeCloseHandle(&hTest);
+        return;
+    }
+#endif
     uint res = GetWindowsDirectoryW(buf, dimof(buf));
     if (0 == res || res >= dimof(buf)) {
         goto Run;

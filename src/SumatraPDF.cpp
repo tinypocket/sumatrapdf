@@ -8967,7 +8967,7 @@ static void ListPrintersShowResult(ListPrintersResult* d) {
 
     RemoveNotificationsForGroup(parent, kNotifActionResponse);
     // ShowTextInWindow copies text into the edit control before returning.
-    ShowTextInWindow("SumatraPDF - Printers", text);
+    ShowTextInWindow(kAppName " - Printers", text);
     str::Free(text);
 }
 
@@ -9378,7 +9378,7 @@ void LaunchDocumentation(Str docURI) {
         }
 
         SimpleBrowserCreateArgs args;
-        args.title = "SumatraPDF Documentation";
+        args.title = "SumatraPDF Documentation"; // the manual is that of SumatraPDF
         args.url = localUrl;
         args.resourceProvider = ManualResourceProvider();
         args.resourceUriPrefix = kManualVirtualHostW;
@@ -14220,11 +14220,13 @@ void ShowCrashHandlerMessage() {
     }
 #endif
 
-    Str msg = _TRA("We're sorry, SumatraPDF crashed.\n\nPress 'Cancel' to see crash report.");
+    Str msg = str::ReplaceTemp(_TRA("We're sorry, SumatraPDF crashed.\n\nPress 'Cancel' to see crash report."),
+                               StrL("SumatraPDF"), StrL(kAppName));
     uint flags = MB_ICONERROR | MB_OK | MB_OKCANCEL | MbRtlReadingMaybe();
     flags |= MB_SETFOREGROUND | MB_TOPMOST;
 
-    int res = MsgBox(nullptr, msg, _TRA("SumatraPDF crashed"), flags);
+    int res =
+        MsgBox(nullptr, msg, str::ReplaceTemp(_TRA("SumatraPDF crashed"), StrL("SumatraPDF"), StrL(kAppName)), flags);
     if (IDCANCEL != res) {
         log("ShowCrashHandlerMessage: res != IDCANCEL\n");
         return;
@@ -14234,8 +14236,6 @@ void ShowCrashHandlerMessage() {
         return;
     }
     LaunchFileIfExists(gCrashFilePath);
-    const auto* url = "https://www.sumatrapdfreader.org/docs/Submit-crash-report.html";
-    LaunchFileShell(url, nullptr, "open");
 }
 
 TempStr PageInfoOverlayResultTemp(Str pathTwoPages, Str pathOnePage, int* exitCodeOut) {

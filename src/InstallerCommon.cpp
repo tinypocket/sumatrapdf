@@ -291,12 +291,12 @@ TempStr GetInstallationFilePathTemp(Str installDir, Str name) {
     return res;
 }
 
-TempStr GetShortcutPathTemp(int csidl) {
+TempStr GetShortcutPathTemp(int csidl, Str appName) {
     TempStr dir = GetSpecialFolderTemp(csidl, false);
     if (!dir) {
         return {};
     }
-    TempStr lnkName = str::JoinTemp(kAppName, StrL(".lnk"));
+    TempStr lnkName = str::JoinTemp(appName, StrL(".lnk"));
     return path::JoinTemp(dir, lnkName);
 }
 
@@ -558,7 +558,9 @@ static bool KillProcessesUsingInstallationDir(Str dir) {
     }
 
     // Also target by module path (covers short-lived filter hosts).
-    const TempStr modulePaths[] = {libsumatrapdf, libmupdfLegacy, filterDll, previewDll, exePath, browserPlugin};
+    TempStr oldExePath = path::JoinTemp(dir, StrL(kOldExeName)); // before the app was renamed
+    const TempStr modulePaths[] = {libsumatrapdf, libmupdfLegacy, filterDll,    previewDll,
+                                   exePath,       oldExePath,     browserPlugin};
     for (TempStr mod : modulePaths) {
         if (file::Exists(mod)) {
             int n = KillProcessesWithModule(mod, true);
@@ -761,13 +763,12 @@ typedef struct {
 
 // clang-format off
 static LetterInfo gLetters[] = {
-    {'S', gCol1, gCol1Shadow, -3.f, 0, 0, 0},
-    {'U', gCol2, gCol2Shadow, 0.f, 0, 0, 0},
-    {'M', gCol3, gCol3Shadow, 2.f, -2.f, 0, 0},
-    {'A', gCol4, gCol4Shadow, 0.f, -2.4f, 0, 0},
-    {'T', gCol5, gCol5Shadow, 0.f, 0, 0, 0},
-    {'R', gCol5, gCol5Shadow, 2.3f, -1.4f, 0, 0},
-    {'A', gCol4, gCol4Shadow, 0.f, 0, 0, 0},
+    {'N', gCol1, gCol1Shadow, -3.f, 0, 0, 0},
+    {'E', gCol2, gCol2Shadow, 0.f, 0, 0, 0},
+    {'K', gCol3, gCol3Shadow, 2.f, -2.f, 0, 0},
+    {'T', gCol4, gCol4Shadow, 0.f, -2.4f, 0, 0},
+    {'A', gCol5, gCol5Shadow, 0.f, 0, 0, 0},
+    {'R', gCol4, gCol4Shadow, 2.3f, -1.4f, 0, 0},
     {'P', gCol3, gCol3Shadow, 0.f, -2.3f, 0, 0},
     {'D', gCol2, gCol2Shadow, 0.f, 3.f, 0, 0},
     {'F', gCol1, gCol1Shadow, 0.f, 0, 0, 0}
@@ -796,7 +797,8 @@ static void RandomizeLetters()
 #define kSumatraLettersCount (dimof(gLetters))
 
 static void SetLettersSumatraUpTo(size_t n) {
-    Str s = "SUMATRAPDF";
+    Str s = "NEKTARPDF"; // the letters of gLetters
+    static_assert(dimof(gLetters) == 9);
     for (size_t i = 0; i < kSumatraLettersCount; i++) {
         char c = ' ';
         if (i < n) {

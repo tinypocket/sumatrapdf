@@ -59,7 +59,7 @@ void SetDefaultMsg();
 
 int KillProcessesWithModule(Str modulePath, bool waitUntilTerminated);
 
-TempStr GetShortcutPathTemp(int csidl);
+TempStr GetShortcutPathTemp(int csidl, Str appName);
 
 bool ExtractInstallerFiles(Str dir);
 bool ExtractLibsumatrapdfToDir(Str destDir);
@@ -108,6 +108,9 @@ TempStr GetRegPathUninstTemp(Str appName);
 
 // Installer.cpp
 void RemoveAppShortcuts();
+
+// Uninstaller.cpp
+void RemoveInstallDirFromPath(bool allUsers, Str installDir);
 
 // RegistryInstaller.cpp
 

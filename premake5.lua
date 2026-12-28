@@ -1542,7 +1542,7 @@ workspace "SumatraPDF"
     filter {}
 
   -- Installer executable. It carries the app-only EXE and supporting DLLs in
-  -- InstallerData.dat, but the installed SumatraPDF+.exe is the app-only file.
+  -- InstallerData.dat, but the installed NektarPDF.exe is the app-only file.
   project "SumatraPDF"
     configure_sumatrapdf_dll_app()
     resdefines { "INSTALL_PAYLOAD_ZIP=.\\%{cfg.targetdir}\\InstallerData.dat" }
@@ -1551,7 +1551,7 @@ workspace "SumatraPDF"
     -- after signtool (so the archive holds signed binaries); rebuilds of either
     -- libsumatrapdf or SumatraPDF-app delete it to prevent a stale payload.
     prebuildcommands {
-      "cd %{cfg.targetdir} & if not exist InstallerData.dat ..\\..\\bin\\MakeLZSA.exe InstallerData.dat SumatraPDF-app.exe:SumatraPDF+.exe libsumatrapdf.dll:libsumatrapdf.dll PdfFilter.dll:PdfFilter.dll PdfPreview.dll:PdfPreview.dll sumatrapdf-tool.exe:sumatrapdf-tool.exe",
+      "cd %{cfg.targetdir} & if not exist InstallerData.dat ..\\..\\bin\\MakeLZSA.exe InstallerData.dat SumatraPDF-app.exe:NektarPDF.exe libsumatrapdf.dll:libsumatrapdf.dll PdfFilter.dll:PdfFilter.dll PdfPreview.dll:PdfPreview.dll sumatrapdf-tool.exe:sumatrapdf-tool.exe",
     }
 
   -- Visual Studio solution folders (NestedProjects). Assigned after project

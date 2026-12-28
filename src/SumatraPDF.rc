@@ -84,11 +84,11 @@ IDR_PDFIUM_PAK          RCDATA               "..\\ext\\pdfium\\arm64\\pdfium.lzs
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-IDI_SUMATRAPDF          ICON "..\\gfx\\SumatraPDF-smaller.ico"
+IDI_SUMATRAPDF          ICON "..\\gfx\\NektarPDF.ico"
 // for compath with pre 3.4 registry association for pre-win10
 // have icon as ,1, which is index of this icon. unless we delete
 // those old registry on install, the icon would change
-2                       ICON "..\\gfx\\SumatraPDF-smaller.ico"
+2                       ICON "..\\gfx\\NektarPDF.ico"
 // Document-type icons (resource id = registry DefaultIcon ,-N). See RegisterForOpenWith.
 3                       ICON "..\\gfx\\epub-32bit.ico"
 4                       ICON "..\\gfx\\cbx-32bit.ico"

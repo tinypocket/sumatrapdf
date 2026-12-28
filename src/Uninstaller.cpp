@@ -73,7 +73,7 @@ static Str GetEnvRegKey(bool allUsers) {
     return "Environment";
 }
 
-static void RemoveInstallDirFromPath(bool allUsers, Str installDir) {
+void RemoveInstallDirFromPath(bool allUsers, Str installDir) {
     HKEY root = allUsers ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
     Str keyName = GetEnvRegKey(allUsers);
     TempStr currPath = ReadRegStrTemp(root, keyName, "Path");

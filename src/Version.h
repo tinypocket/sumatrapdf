@@ -10,10 +10,10 @@
 // missing component as 0, so 3.7.1 > 3.7). Bump it for every release, or the
 // update check sees the same version and reports "You have the latest version".
 #ifndef CURR_VERSION
-#define CURR_VERSION 3.7.68
+#define CURR_VERSION 3.7.69
 #endif
 #ifndef CURR_VERSION_COMMA
-#define CURR_VERSION_COMMA 3, 7, 68
+#define CURR_VERSION_COMMA 3, 7, 69
 #endif
 
 // this is sth. like "3.5"
@@ -59,8 +59,14 @@
 #define CURR_VERSION_STR TEXT(CURR_VERSION_STRA)
 
 #define kCopyrightStr "Copyright 2006-2026 all authors (GPLv3)"
-#define kPublisherStr "Krzysztof Kowalczyk"
+#define kPublisherStr "NektarPDF"
 
-#define kAppName "SumatraPDF+"
-#define kAppNameW L"SumatraPDF+"
+#define kAppName "NektarPDF"
+#define kAppNameW L"NektarPDF"
+// What the app was called up to 3.7.68. An install and settings under this name
+// are taken over (see RemoveOldNameInstall and MoveDataFromOldName).
+#define kOldAppName "SumatraPDF+"
+#define kOldExeName "SumatraPDF+.exe"
+// Stays as it was: nobody sees it, the installer finds the old install by it,
+// and Windows remembers the default PDF app by it.
 #define kAppRegistryName "SumatraPDFPlus"

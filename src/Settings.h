@@ -647,7 +647,7 @@ struct GlobalPrefs {
     // if true and SessionData isn't empty, that session will be restored
     // at startup
     bool restoreSession;
-    // whether the SumatraPDF+ no-session-restore default has been applied
+    // whether the NektarPDF no-session-restore default has been applied
     bool restoreSessionDefaultMigrated;
     // if true, open documents in the already running SumatraPDF instead of
     // starting a new one
@@ -946,7 +946,7 @@ struct GlobalPrefs {
     // position of the document properties window
     Point propWinPos;
     // private update manifest URL; when set, it replaces the public update
-    // feed and update installers must use the same URL origin. SumatraPDF+
+    // feed and update installers must use the same URL origin. NektarPDF
     // defaults it to this fork's GitHub releases so update checks are
     // self-hosted
     Str updateFeedURL;
@@ -1853,7 +1853,7 @@ static const StructInfo gGlobalPrefsInfo = {
     "(currently doesn't work for documents shown in the ebook UI)\0if true, remember which documents were opened and "
     "their display settings\0if true, store display settings for each document separately (i.e. everything after "
     "UseDefaultState in FileStates)\0if true and SessionData isn't empty, that session will be restored at "
-    "startup\0whether the SumatraPDF+ no-session-restore default has been applied\0if true, open documents in the "
+    "startup\0whether the NektarPDF no-session-restore default has been applied\0if true, open documents in the "
     "already running SumatraPDF instead of starting a new one\0if true, show the menu bar (F9 toggles it; the choice "
     "is remembered across sessions)\0if true, show the menu bar when using tabs (useTabs = true)\0if true, show tips "
     "on the home page\0up to 13 custom colors for the background color picker, separated by space (e.g. '#ff0000 "
@@ -1947,7 +1947,7 @@ static const StructInfo gGlobalPrefsInfo = {
     "documents after an auto-update\0data required to determine when SumatraPDF last checked for updates\0value "
     "required to determine recency for the OpenCount value in FileStates\0position of the document properties "
     "window\0private update manifest URL; when set, it replaces the public update feed and update installers must use "
-    "the same URL origin. SumatraPDF+ defaults it to this fork's GitHub releases so update checks are "
+    "the same URL origin. NektarPDF defaults it to this fork's GitHub releases so update checks are "
     "self-hosted\0home page for the in-product web browser (the rail's globe view)\0bookmarked URLs shown in the "
     "in-product web browser\0display names for BrowserBookmarks, one per URL and in the same order; a missing or empty "
     "entry falls back to the URL's host\0files downloaded by the in-product web browser, so they can be cleaned up "

@@ -228,10 +228,12 @@ struct AboutLayoutInfoEl {
 
 static AboutLayoutInfoEl gAboutLayoutInfo[] = {
     {"build", "Built: " __DATE__ " " __TIME__, nullptr},
-    {"website", "SumatraPDF website", kWebsiteURL},
+    {"website", "NektarPDF on GitHub", "https://github.com/tinypocket/sumatrapdf"},
+    {"based on", "SumatraPDF, modified since August 2026", kWebsiteURL},
     {"manual", "SumatraPDF manual", kManualURL},
     {"forums", "SumatraPDF forums", "https://github.com/sumatrapdfreader/sumatrapdf/discussions"},
     {"programming", "The Programmers", "https://github.com/sumatrapdfreader/sumatrapdf/blob/master/AUTHORS"},
+    {"license", "GNU GPL version 3", "https://github.com/tinypocket/sumatrapdf/blob/master/COPYING"},
     {"licenses", "Various Open Source", "https://github.com/sumatrapdfreader/sumatrapdf/blob/master/AUTHORS"},
 #if defined(GIT_COMMIT_ID_STR)
     {"last change", "git commit " GIT_COMMIT_ID_STR,
@@ -3133,7 +3135,8 @@ static void DrawTouchRecentCards(MainWindow* win, HDC hdc, const Rect& contentRc
 
     // on a first run the welcome panel is the whole view; a "RECENT" heading
     // over an empty area would just be noise above it
-    bool firstRunEmpty = len(pinned) == 0 && len(later) == 0 && len(recent) == 0 && len(filterWords) == 0 && TouchLibraryIsFirstRun();
+    bool firstRunEmpty =
+        len(pinned) == 0 && len(later) == 0 && len(recent) == 0 && len(filterWords) == 0 && TouchLibraryIsFirstRun();
     if (!firstRunEmpty) {
         drawGroup(StrL("RECENT"), recent, true);
     }

@@ -28,11 +28,11 @@ async function main() {
     const artifacts = [
       {
         source: join(build.outDir, "SumatraPDF.exe"),
-        name: `SumatraPDF+-private-${build.suffix}-install.exe`,
+        name: `NektarPDF-${build.suffix}-install.exe`,
       },
       {
         source: join(build.outDir, "SumatraPDF-static.exe"),
-        name: `SumatraPDF+-private-${build.suffix}-portable.exe`,
+        name: `NektarPDF-${build.suffix}-portable.exe`,
       },
     ];
     for (const artifact of artifacts) {
@@ -44,7 +44,7 @@ async function main() {
 
   const sumsPath = join(packageDir, "SHA256SUMS.txt");
   writeFileSync(sumsPath, `${hashes.join("\n")}\n`);
-  console.log(`SumatraPDF+ packages and SHA-256 hashes are in ${packageDir}`);
+  console.log(`NektarPDF packages and SHA-256 hashes are in ${packageDir}`);
 }
 
 await main();

@@ -99,7 +99,7 @@ RememberStatePerDocument = true
 ; if true and SessionData isn't empty, that session will be restored at startup
 RestoreSession = false
 
-; whether the SumatraPDF+ no-session-restore default has been applied
+; whether the NektarPDF no-session-restore default has been applied
 ; (introduced in version 3.8)
 RestoreSessionDefaultMigrated = false
 
@@ -1037,7 +1037,7 @@ OpenCountWeek = 0
 PropWinPos = 0 0
 
 ; private update manifest URL; when set, it replaces the public update feed and
-; update installers must use the same URL origin. SumatraPDF+ defaults it to
+; update installers must use the same URL origin. NektarPDF defaults it to
 ; this fork's GitHub releases so update checks are self-hosted (introduced in
 ; version 3.8)
 UpdateFeedURL = https://github.com/tinypocket/sumatrapdf/releases/latest/download/update-check.txt

@@ -483,7 +483,7 @@ constexpr int kTbSwitchHoldMs = 200;
 constexpr int kTbPressInset = 2;
 
 // nav-row escape hatch shown when the page turns out to be a document
-#define kTbOpenDocLabel "Open in SumatraPDF"
+#define kTbOpenDocLabel "Open in NektarPDF"
 
 struct TouchBrowser;
 struct TbChromeWnd;
@@ -1720,7 +1720,7 @@ static void TbOnInfo(TouchBrowser* tb) {
         fmt("Documents you open from the browser (PDF, EPUB, MOBI, CBZ, DjVu, XPS, CHM) are "
             "downloaded and saved to your Downloads folder:\n\n%s\n\n"
             "They stay there until you delete them. 'Clean up downloaded files' in the browser's "
-            "menu removes the ones SumatraPDF+ downloaded.",
+            "menu removes the ones NektarPDF downloaded.",
             where);
     MsgBox(tb->win ? tb->win->hwndFrame : nullptr, msg, StrL("Downloads"), MB_OK | MB_ICONINFORMATION);
 }
@@ -1747,7 +1747,7 @@ static void TbCleanupDownloads(TouchBrowser* tb) {
         }
         return;
     }
-    TempStr ask = fmt("Delete %d file%s downloaded by SumatraPDF+ from your Downloads folder?", nExisting,
+    TempStr ask = fmt("Delete %d file%s downloaded by NektarPDF from your Downloads folder?", nExisting,
                       nExisting == 1 ? StrL("") : StrL("s"));
     int res = MsgBox(parent, ask, StrL("Clean up downloads"), MB_YESNO | MB_ICONQUESTION);
     if (res != IDYES) {

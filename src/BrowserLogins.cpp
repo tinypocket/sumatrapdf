@@ -191,6 +191,7 @@ TempStr BrowserLoginFillScriptTemp(Str origin, Str user, Str password) {
 // origin never contains '/', so "<prefix><origin>/*" lists exactly that site's
 // logins and not those of a longer host that starts the same way.
 static Str LoginPrefix() {
+    // the app's old name: passwords saved before it was renamed are under it
     return gForTesting ? StrL("SumatraPDF+test-login:") : StrL("SumatraPDF+login:");
 }
 
@@ -281,7 +282,7 @@ bool BrowserLoginSave(Str origin, Str user, Str password) {
     CREDENTIALW c{};
     c.Type = CRED_TYPE_GENERIC;
     c.TargetName = target.s;
-    c.Comment = (WCHAR*)L"Saved by the SumatraPDF+ browser";
+    c.Comment = (WCHAR*)L"Saved by the NektarPDF browser";
     c.CredentialBlobSize = (DWORD)len(password);
     c.CredentialBlob = (BYTE*)password.s;
     // this user on this PC only; not roamed to other machines
@@ -310,7 +311,7 @@ bool BrowserLoginSetNever(Str origin) {
     CREDENTIALW c{};
     c.Type = CRED_TYPE_GENERIC;
     c.TargetName = target.s;
-    c.Comment = (WCHAR*)L"SumatraPDF+ browser: never offer to save passwords for this site";
+    c.Comment = (WCHAR*)L"NektarPDF browser: never offer to save passwords for this site";
     c.CredentialBlobSize = (DWORD)sizeof(marker);
     c.CredentialBlob = marker;
     c.Persist = CRED_PERSIST_LOCAL_MACHINE;

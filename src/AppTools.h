@@ -35,6 +35,8 @@ void DeleteAppTools();
 // that directory too (see GetWebViewDataDirTemp)
 void SetAppDataDir(Str dir, bool fromCmdLine = false);
 TempStr GetAppDataDirTemp();
+bool MoveAppData(Str oldDir, Str newDir, bool deleteOld);
+void MoveDataFromOldName();
 TempStr GetPathInAppDataDirTemp(Str fileName);
 
 void DetectTextEditors(Vec<TextEditor*>&);

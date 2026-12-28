@@ -163,7 +163,7 @@ void SetChrome(int idx) {
 
 const char* ChromeDetail() {
     if (gChromeChangedNeedsRestart) {
-        return "Takes effect when SumatraPDF is started again";
+        return "Takes effect when NektarPDF is started again";
     }
     return "How the toolbar and side panels look";
 }
@@ -567,7 +567,7 @@ const SettingRow kLibraryRows[] = {
     {
         .kind = RowKind::Toggle,
         .title = "Reopen last session",
-        .detail = "Start with the documents that were open when SumatraPDF closed",
+        .detail = "Start with the documents that were open when NektarPDF closed",
         .getBool = []() { return gGlobalPrefs->restoreSession; },
         .setBool =
             [](bool on) {

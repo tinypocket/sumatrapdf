@@ -18,6 +18,7 @@
 #include "Translations.h"
 #include "Theme.h"
 #include "DarkModeSubclass.h"
+#include "Version.h"
 
 // http://msdn.microsoft.com/en-us/library/ms645398(v=VS.85).aspx
 #pragma pack(push, 1)
@@ -900,7 +901,7 @@ static INT_PTR CALLBACK Dialog_Settings_Proc(HWND hDlg, UINT msg, WPARAM wp, LPA
             // a sub-option of the checkbox above it: meaningless on its own
             EnableWindow(GetDlgItem(hDlg, IDC_ELABORATE_ANIMATIONS), prefs->animateUI);
 
-            HwndSetText(hDlg, _TRA("SumatraPDF Options"));
+            HwndSetText(hDlg, str::ReplaceTemp(_TRA("SumatraPDF Options"), StrL("SumatraPDF"), StrL(kAppName)));
             HwndSetDlgItemText(hDlg, IDC_SECTION_VIEW, _TRA("View"));
             HwndSetDlgItemText(hDlg, IDC_DEFAULT_LAYOUT_LABEL, _TRA("Default &Layout:"));
             HwndSetDlgItemText(hDlg, IDC_DEFAULT_ZOOM_LABEL, _TRA("Default &Zoom:"));

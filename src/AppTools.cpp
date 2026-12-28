@@ -5,6 +5,7 @@
 #include "base/WinDynCalls.h"
 #include "base/DbgHelpDyn.h"
 #include "base/File.h"
+#include "base/DirScan.h"
 #include "base/Win.h"
 #include "base/Crypto.h"
 
@@ -171,6 +172,155 @@ TempStr GetAppDataDirTemp() {
     logf("GetAppDataDirTemp(): '%s'%s\n", dir, Str(isPortable ? " (portable)" : "(installed)"));
     SetAppDataDir(dir);
     return gAppDataDir.s;
+}
+
+static bool SameFileContent(Str path1, Str path2) {
+    if (file::GetSize(path1) != file::GetSize(path2)) {
+        return false;
+    }
+    Str d1 = file::ReadFile(path1);
+    Str d2 = file::ReadFile(path2);
+    bool same = len(d1) == len(d2) && (len(d1) == 0 || memcmp(d1.s, d2.s, len(d1)) == 0);
+    str::Free(d1);
+    str::Free(d2);
+    return same;
+}
+
+static bool HasProgramFileExt(Str path) {
+    for (Str ext : {StrL(".exe"), StrL(".dll"), StrL(".copy"), StrL(".tmp")}) {
+        if (str::EndsWithI(path, ext)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Bring everything the app keeps about the user - settings with their favorites,
+// history and library, thumbnails, unsaved changes - from oldDir to newDir.
+//
+// The settings file goes last: that newDir has one means that all is there, so
+// a move that was cut short starts over. An old file is deleted only when its
+// copy reads back the same, and not before the settings are safe.
+bool MoveAppData(Str oldDir, Str newDir, bool deleteOld) {
+    TempStr settingsName = StrL("SumatraPDF-settings.txt");
+    TempStr oldSettings = path::JoinTemp(oldDir, settingsName);
+    TempStr newSettings = path::JoinTemp(newDir, settingsName);
+    if (!file::Exists(oldSettings) || file::Exists(newSettings)) {
+        return false;
+    }
+    logf("MoveAppData: '%s' -> '%s', deleteOld: %d\n", oldDir, newDir, (int)deleteOld);
+
+    StrVec files;
+    StrVec dirs;
+    DirIter di{oldDir};
+    di.recurse = true;
+    di.includeDirs = true;
+    int prefixLen = len(oldDir) + 1;
+    for (DirIterEntry* de : di) {
+        if (len(de->filePath) <= prefixLen) {
+            continue;
+        }
+        Str rel = Str(de->filePath.s + prefixLen, len(de->filePath) - prefixLen);
+        // the profiles of AI chat panes, one for each process that ever had one
+        if (str::ContainsI(rel, StrL("WebView_"))) {
+            continue;
+        }
+        if (de->isDir) {
+            dirs.Append(rel);
+            continue;
+        }
+        bool isTopLevel = !str::ContainsI(rel, StrL("\\"));
+        if ((isTopLevel && HasProgramFileExt(rel)) || str::EqI(rel, settingsName)) {
+            continue;
+        }
+        files.Append(rel);
+    }
+
+    StrVec copied;
+    int nFailed = 0;
+    for (Str rel : files) {
+        TempStr src = path::JoinTemp(oldDir, rel);
+        TempStr dst = path::JoinTemp(newDir, rel);
+        dir::CreateForFile(dst);
+        if (file::Copy(dst, src, false) && SameFileContent(dst, src)) {
+            copied.Append(rel);
+        } else {
+            nFailed++;
+            logf("MoveAppData: couldn't copy '%s'\n", src);
+        }
+    }
+
+    // a file the user opened from inside the old folder is remembered with its
+    // path: let that follow along
+    Str settings = file::ReadFile(oldSettings);
+    if (len(settings) == 0) {
+        log("MoveAppData: couldn't read the old settings\n");
+        return false;
+    }
+    TempStr moved = str::ReplaceTemp(settings, str::JoinTemp(oldDir, StrL("\\")), str::JoinTemp(newDir, StrL("\\")));
+    str::Free(settings);
+    TempStr tmp = str::JoinTemp(newSettings, StrL(".moving"));
+    bool ok = file::WriteFile(tmp, moved);
+    if (ok) {
+        Str back = file::ReadFile(tmp);
+        ok = str::Eq(back, moved);
+        str::Free(back);
+    }
+    ok = ok && MoveFileExW(CWStrTemp(tmp), CWStrTemp(newSettings), MOVEFILE_WRITE_THROUGH);
+    if (!ok) {
+        log("MoveAppData: couldn't write the settings, keeping the old ones\n");
+        LogLastError();
+        file::Delete(tmp);
+        return false;
+    }
+    logf("MoveAppData: copied %d files, %d failed\n", len(copied) + 1, nFailed);
+    if (!deleteOld) {
+        return true;
+    }
+    for (Str rel : copied) {
+        file::Delete(path::JoinTemp(oldDir, rel));
+    }
+    file::Delete(oldSettings);
+    // a folder goes only when it is empty; the ones inside others come later
+    for (int i = len(dirs) - 1; i >= 0; i--) {
+        RemoveDirectoryW(CWStrTemp(path::JoinTemp(oldDir, dirs[i])));
+    }
+    RemoveDirectoryW(CWStrTemp(oldDir));
+    return true;
+}
+
+// The app was called SumatraPDF+ before, and so was its folder. The first start
+// under the new name takes over what is in it.
+void MoveDataFromOldName() {
+    if (gAppDataDirFromCmdLine) {
+        return;
+    }
+    TempStr local = GetSpecialFolderTemp(CSIDL_LOCAL_APPDATA, false);
+    if (!local) {
+        return;
+    }
+    TempStr newDir = path::JoinTemp(local, StrL(kAppName));
+    TempStr oldDir = path::JoinTemp(local, StrL(kOldAppName));
+    // a portable copy keeps its data next to itself
+    if (!str::EqI(GetAppDataDirTemp(), newDir) || !dir::Exists(oldDir)) {
+        return;
+    }
+    // two windows started at once must not both do it
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\NektarPDF-move-data");
+    if (mutex) {
+        WaitForSingleObject(mutex, 60 * 1000);
+    }
+    // while the old program is still there it needs its settings
+    TempStr regPath =
+        str::JoinTemp(StrL("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"), kAppRegistryName);
+    TempStr installDir = LoggedReadRegStr2Temp(regPath, "InstallLocation");
+    bool oldIsInstalled = file::Exists(path::JoinTemp(oldDir, StrL(kOldExeName))) ||
+                          (installDir && file::Exists(path::JoinTemp(installDir, StrL(kOldExeName))));
+    MoveAppData(oldDir, newDir, !oldIsInstalled);
+    if (mutex) {
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+    }
 }
 
 // Generate full path for a file or directory for storing data

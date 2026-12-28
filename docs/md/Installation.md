@@ -6,7 +6,7 @@ SumatraPDF is distributed in several forms. Pick the one that matches how you wa
 
 | Flavor                                                                     | What you get                                                                                                                                        | Best for                               |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| **Installer** (`SumatraPDF-<ver>-install.exe`)                             | Installs to `%LOCALAPPDATA%\SumatraPDF+` (or `%PROGRAMFILES%\SumatraPDF+` with `-all-users`), registers file associations, optional preview handler | Most users                             |
+| **Installer** (`SumatraPDF-<ver>-install.exe`)                             | Installs to `%LOCALAPPDATA%\NektarPDF` (or `%PROGRAMFILES%\NektarPDF` with `-all-users`), registers file associations, optional preview handler | Most users                             |
 | **Portable** (`SumatraPDF-<ver>.exe` downloaded as `SumatraPDF-<ver>.zip`) | Single self-contained `.exe` — no separate `libsumatrapdf.dll`, settings live next to the exe                                                       | USB stick, custom folder, no installer |
 | **Extract only** (`-x`)                                                    | Unpack files without installing                                                                                                                     | IT scripts, inspection                 |
 
@@ -25,7 +25,7 @@ Common options — full list in [Installer cmd-line arguments](Installer-cmd-lin
 | Option          | Meaning                                                              |
 | --------------- | -------------------------------------------------------------------- |
 | `-d <dir>`      | Install directory                                                    |
-| `-all-users`    | Install to `%PROGRAMFILES%\SumatraPDF+` for all users (**ver 3.4+**) |
+| `-all-users`    | Install to `%PROGRAMFILES%\NektarPDF` for all users (**ver 3.4+**) |
 | `-with-preview` | Register PDF preview in File Explorer                                |
 | `-with-filter`  | Register Windows Search PDF filter                                   |
 | `-log`          | Write log to `%LOCALAPPDATA%\sumatra-install-log.txt`                |
@@ -36,7 +36,7 @@ Common options — full list in [Installer cmd-line arguments](Installer-cmd-lin
 SumatraPDF-64-install.exe -x -d "C:\Temp\Sumatra"
 ```
 
-Extracts `SumatraPDF+.exe`, `libsumatrapdf.dll`, `sumatrapdf-tool.exe`, etc. into the target directory. Does **not** register file associations. Recent builds do not create Start Menu / desktop shortcuts when extracting only.
+Extracts `NektarPDF.exe`, `libsumatrapdf.dll`, `sumatrapdf-tool.exe`, etc. into the target directory. Does **not** register file associations. Recent builds do not create Start Menu / desktop shortcuts when extracting only.
 
 ## Private updates over a LAN or Tailscale
 
@@ -51,22 +51,22 @@ The endpoint returns the same small text format as the public updater:
 ```
 [SumatraPDF]
 Latest: 90002
-Installer64: https://pdf-updates.example-tailnet.ts.net/sumatrapdf/SumatraPDF+-private-64-install.exe
-InstallerArm64: https://pdf-updates.example-tailnet.ts.net/sumatrapdf/SumatraPDF+-private-arm64-install.exe
+Installer64: https://pdf-updates.example-tailnet.ts.net/sumatrapdf/NektarPDF-64-install.exe
+InstallerArm64: https://pdf-updates.example-tailnet.ts.net/sumatrapdf/NektarPDF-arm64-install.exe
 ```
 
 `Latest` must compare newer than the installed build. The installer URLs must use the same scheme, host, and port as `UpdateFeedURL`. Updates also retain SumatraPDF's Authenticode protection: the downloaded installer must be signed by the same signer as the running executable. Sign the initial deployment and every later installer with the same code-signing certificate.
 
-Run `bun cmd/package-sumatrapdf-plus.ts` to build x64 and ARM64 installers, portable executables, and `SHA256SUMS.txt` under `out/packages`. Each installer carries a small app-only executable in its payload; the installed `SumatraPDF+.exe` does not retain the compressed installer payload. The portable executable is a separate static build and is not an installer.
+Run `bun cmd/package-sumatrapdf-plus.ts` to build x64 and ARM64 installers, portable executables, and `SHA256SUMS.txt` under `out/packages`. Each installer carries a small app-only executable in its payload; the installed `NektarPDF.exe` does not retain the compressed installer payload. The portable executable is a separate static build and is not an installer.
 
-A practical setup is to serve this directory with Tailscale Serve (HTTPS) or an internal HTTPS server, update the installer files first, and replace `update.txt` last. This fork installs as **SumatraPDF+**, with a separate executable, settings directory, shortcut, uninstall entry, and registry identity so it can coexist with the official build. The remote machine checks the feed at startup and shows an **Update** button beside the tabs when a newer version is available; **Help / Check for Updates** remains available for an immediate manual check.
+A practical setup is to serve this directory with Tailscale Serve (HTTPS) or an internal HTTPS server, update the installer files first, and replace `update.txt` last. This fork installs as **NektarPDF**, with a separate executable, settings directory, shortcut, uninstall entry, and registry identity so it can coexist with the official build. The remote machine checks the feed at startup and shows an **Update** button beside the tabs when a newer version is available; **Help / Check for Updates** remains available for an immediate manual check.
 
 ## Portable vs installed settings
 
 |                 | Portable                      | Installed                                            |
 | --------------- | ----------------------------- | ---------------------------------------------------- |
-| Settings file   | Same folder as `.exe`         | `%LOCALAPPDATA%\SumatraPDF+\SumatraPDF-settings.txt` |
-| Thumbnail cache | `sumatrapdfcache` next to exe | `%LOCALAPPDATA%\SumatraPDF+\sumatrapdfcache`         |
+| Settings file   | Same folder as `.exe`         | `%LOCALAPPDATA%\NektarPDF\SumatraPDF-settings.txt` |
+| Thumbnail cache | `sumatrapdfcache` next to exe | `%LOCALAPPDATA%\NektarPDF\sumatrapdfcache`         |
 
 Override with `-appdata <directory>` — see [Command-line arguments](Command-line-arguments.md) and [How we store settings](How-we-store-settings.md).
 

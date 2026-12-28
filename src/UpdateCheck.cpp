@@ -361,7 +361,7 @@ static UpdateChoice NotifyUserOfUpdate(UpdateInfo* updateInfo) {
 
     constexpr int kBtnIdDontInstall = 100;
     constexpr int kBtnIdInstall = 101;
-    auto title = _TRA("SumatraPDF Update");
+    auto title = str::ReplaceTemp(_TRA("SumatraPDF Update"), StrL("SumatraPDF"), StrL(kAppName));
     TASKDIALOGCONFIG dialogConfig{};
     TASKDIALOG_BUTTON buttons[2];
 
@@ -452,8 +452,7 @@ static void DownloadUpdateFinish(DownloadUpdateAsyncData* data) {
         // with only a log line, after the Update button had already gone, so
         // there was no feedback and no way to retry short of a restart.
         logf("DownloadUpdateFinish: the download of '%s' failed\n", updateInfo->dlURL);
-        TempStr msg =
-            fmt("Couldn't download SumatraPDF+ %s. Use the Update button to try again.", updateInfo->latestVer);
+        TempStr msg = fmt("Couldn't download NektarPDF %s. Use the Update button to try again.", updateInfo->latestVer);
         SetPendingUpdate(updateInfo);
         if (IsWindow(hwndForNotif)) {
             NotificationCreateArgs nargs;
@@ -650,7 +649,7 @@ static Str GetExpectedDownloadOrigin() {
 static void NotifySuspiciousUpdate(HWND hwndParent, Str dlURL, Str expectedOrigin) {
     logf("NotifySuspiciousUpdate: suspicious download url '%s'\n", dlURL);
     ReportIfFast(true);
-    auto title = _TRA("SumatraPDF Update");
+    auto title = str::ReplaceTemp(_TRA("SumatraPDF Update"), StrL("SumatraPDF"), StrL(kAppName));
     auto content = fmt(R"(Suspicious update.
 
 Download link should come from <a href="%s">%s</a> but is %s.
@@ -693,7 +692,7 @@ Visit <a href="%s">%s</a> to download the latest version.)",
 // update manually (e.g. if TLS validation or the network failed).
 static void NotifyUpdateCheckFailed(HWND hwndParent, DWORD err) {
     logf("NotifyUpdateCheckFailed: err=%#x\n", (unsigned)err);
-    auto title = _TRA("SumatraPDF Update");
+    auto title = str::ReplaceTemp(_TRA("SumatraPDF Update"), StrL("SumatraPDF"), StrL(kAppName));
     auto mainInstr = _TRA("Couldn't check for updates");
     TempStr msg = fmt(_TRA("Couldn't download update information (error %#x).").s, err);
     TempStr content = fmt(R"(%s
@@ -825,7 +824,7 @@ static DWORD MaybeStartUpdateDownload(HWND hwndParent, HttpRsp* rsp, UpdateCheck
             nargs.timeoutMs = 10 * 1000;
             nargs.corner = NotifCorner::BottomLeft;
             nargs.msg =
-                fmt("SumatraPDF+ %s is available. [Update now](CmdInstallPrereleaseUpdate)", updateInfo->latestVer);
+                fmt("NektarPDF %s is available. [Update now](CmdInstallPrereleaseUpdate)", updateInfo->latestVer);
             ShowNotification(nargs);
         }
         return 0;

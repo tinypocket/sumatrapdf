@@ -338,6 +338,11 @@ static void StopServiceAndDependents(SC_HANDLE scm, Str serviceName, int depth =
 // Stop Windows Search (and dependents) so SearchIndexer / SearchFilterHost
 // release PdfFilter.dll. Best-effort: fails quietly if absent or denied.
 static void StopWindowsSearchService() {
+#if defined(DEBUG)
+    if (GetEnvironmentVariableW(L"NEKTAR_TEST_ROOT", nullptr, 0) > 0) {
+        return; // a test installs into a folder of its own
+    }
+#endif
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm) {
         logf("StopWindowsSearchService: OpenSCManager failed err=%u\n", GetLastError());
@@ -531,11 +536,11 @@ static TempStr FormatMoveAsideDialogContentTemp(Str fileName, Str path) {
                     "Common causes:\n"
                     "• Windows Search Indexer (loads PdfFilter.dll for PDF search)\n"
                     "• File Explorer PDF preview (loads PdfPreview.dll / libsumatrapdf.dll)\n"
-                    "• Another SumatraPDF window or PDF application\n\n"
+                    "• Another NektarPDF window or PDF application\n\n"
                     "What to try:\n"
                     "• Close Explorer windows that show a PDF preview pane\n"
                     "• Stop the \"Windows Search\" service temporarily (services.msc)\n"
-                    "• Close all SumatraPDF and other PDF apps\n\n"
+                    "• Close all NektarPDF and other PDF apps\n\n"
                     "The installer keeps retrying every few seconds. Click Abort to cancel.\n\n"
                     "More help: <a href=\"%s\">Installation documentation</a>")
                    .s,
@@ -990,7 +995,7 @@ static void CopySettingsFile() {
 }
 
 static bool CreateAppShortcut(int csidl, Str installedExePath) {
-    TempStr shortcutPath = GetShortcutPathTemp(csidl);
+    TempStr shortcutPath = GetShortcutPathTemp(csidl, StrL(kAppName));
     if (!shortcutPath) {
         log("CreateAppShortcut() failed\n");
         return false;
@@ -1019,12 +1024,14 @@ static void CreateAppShortcuts(bool forAllUsers, Str installedExePath) {
 }
 
 static void RemoveShortcutFile(int csidl) {
-    TempStr path = GetShortcutPathTemp(csidl);
-    if (!path || !file::Exists(path)) {
-        return;
+    for (Str appName : {StrL(kAppName), StrL(kOldAppName)}) {
+        TempStr path = GetShortcutPathTemp(csidl, appName);
+        if (!path || !file::Exists(path)) {
+            continue;
+        }
+        file::Delete(path);
+        logf("RemoveShortcutFile: deleted '%s'\n", path);
     }
-    file::Delete(path);
-    logf("RemoveShortcutFile: deleted '%s'\n", path);
 }
 
 // those are shortcuts created by versions before 3.4
@@ -1044,6 +1051,77 @@ void RemoveAppShortcuts() {
     for (int csidl : shortcutDirs34To36) {
         RemoveShortcutFile(csidl);
     }
+}
+
+// Where the app goes when it was installed in dir: next to it, under today's
+// name, if the folder still has the old one.
+static TempStr RenamedInstallDirTemp(Str dir) {
+    if (!str::EqI(path::GetBaseNameTemp(dir), StrL(kOldAppName))) {
+        return str::DupTemp(dir);
+    }
+    return path::JoinTemp(path::GetDirTemp(dir), StrL(kAppName));
+}
+
+static bool DeleteProgramFile(Str path) {
+    if (!file::Exists(path)) {
+        return true;
+    }
+    for (int i = 0; i < 6; i++) {
+        if (file::Delete(path)) {
+            logf("  deleted '%s'\n", path);
+            return true;
+        }
+        Sleep(250); // the process that had it open is still going away
+    }
+    logf("  could not delete '%s'\n", path);
+    LogLastError();
+    return false;
+}
+
+// The program was called SumatraPDF+ before. Its registry entries carry the same
+// id as ours and are already replaced; this takes away its files.
+//
+// Only the files an install puts there, by name: a per-user install shares its
+// folder with the user's settings, and those are still to be moved, by the app
+// itself when it starts (MoveDataFromOldName).
+static void RemoveOldNameInstall(Str oldDir, Str newDir, bool allUsers) {
+    if (!oldDir || !file::Exists(path::JoinTemp(oldDir, StrL(kOldExeName)))) {
+        return;
+    }
+    logf("RemoveOldNameInstall: '%s', now in '%s'\n", oldDir, newDir);
+    DeleteProgramFile(path::JoinTemp(oldDir, StrL(kOldExeName)));
+    if (path::IsSame(oldDir, newDir)) {
+        return;
+    }
+    const Str kFiles[] = {
+        StrL("libsumatrapdf.dll"), StrL("PdfFilter.dll"),       StrL("PdfPreview.dll"),
+        StrL("libmupdf.dll"),      StrL("sumatrapdf-tool.exe"),
+    };
+    for (Str name : kFiles) {
+        TempStr path = path::JoinTemp(oldDir, name);
+        DeleteProgramFile(path);
+        DeleteProgramFile(str::JoinTemp(path, StrL(".copy")));
+    }
+    DeleteProgramFile(path::JoinTemp(oldDir, StrL(kOldExeName ".copy")));
+    RemoveInstallDirFromPath(allUsers, oldDir);
+    // goes only if nothing is left in it
+    RemoveDirectoryW(CWStrTemp(oldDir));
+}
+
+// A button the user pinned to the taskbar is a shortcut file of its own. Point
+// it at the renamed program, or it stays behind and opens nothing.
+static void UpdateTaskbarPin(Str installedExePath) {
+    TempStr dir = GetSpecialFolderTemp(CSIDL_APPDATA, false);
+    if (!dir) {
+        return;
+    }
+    dir = path::JoinTemp(dir, StrL("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"));
+    TempStr pin = path::JoinTemp(dir, StrL(kOldAppName ".lnk"));
+    if (!file::Exists(pin)) {
+        return;
+    }
+    bool ok = CreateShortcut(pin, installedExePath);
+    logf("UpdateTaskbarPin: '%s', ok: %d\n", pin, (int)ok);
 }
 
 static Str GetEnvRegKey(bool allUsers) {
@@ -1153,6 +1231,11 @@ static void InstallerThread(Flags* cli) {
     }
 
     AddInstallDirToPath(allUsers, cli->installDir);
+
+    if (gPrevInstall.installationDir) {
+        RemoveOldNameInstall(gPrevInstall.installationDir, cli->installDir, gPrevInstall.allUsers);
+        UpdateTaskbarPin(installedExePath);
+    }
 
     ProgressStep();
     log("Installer thread finished\n");
@@ -1467,8 +1550,9 @@ static TempStr GetDefaultInstallationDirTemp(bool forAllUsers, bool ignorePrev) 
     Str dirPrevInstall = gPrevInstall.installationDir;
 
     if (dirPrevInstall && !ignorePrev) {
-        logf("  using %s from previous install\n", dirPrevInstall);
-        return dirPrevInstall;
+        TempStr dir = RenamedInstallDirTemp(dirPrevInstall);
+        logf("  using '%s' from previous install in '%s'\n", dir, dirPrevInstall);
+        return dir;
     }
 
     if (forAllUsers) {

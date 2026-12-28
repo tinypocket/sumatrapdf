@@ -1,4 +1,4 @@
-# Releasing SumatraPDF+ ("bump")
+# Releasing NektarPDF ("bump")
 
 The fork ships as GitHub releases on `tinypocket/sumatrapdf`, from the
 `sumatraplus-ui-updates` branch. The app updates itself from them, so a release
@@ -58,10 +58,10 @@ Takes about four minutes when the tree is already built. It produces:
 
 | file                                     | what it is                    |
 | ---------------------------------------- | ----------------------------- |
-| `SumatraPDF+-private-64-install.exe`     | x64 `SumatraPDF.exe`          |
-| `SumatraPDF+-private-64-portable.exe`    | x64 `SumatraPDF-static.exe`   |
-| `SumatraPDF+-private-arm64-install.exe`  | ARM64 `SumatraPDF.exe`        |
-| `SumatraPDF+-private-arm64-portable.exe` | ARM64 `SumatraPDF-static.exe` |
+| `NektarPDF-64-install.exe`     | x64 `SumatraPDF.exe`          |
+| `NektarPDF-64-portable.exe`    | x64 `SumatraPDF-static.exe`   |
+| `NektarPDF-arm64-install.exe`  | ARM64 `SumatraPDF.exe`        |
+| `NektarPDF-arm64-portable.exe` | ARM64 `SumatraPDF-static.exe` |
 | `SHA256SUMS.txt`                         | hashes of the four            |
 
 Then copy the bumped `update-check.txt` next to them:
@@ -79,7 +79,7 @@ Run the packaged **portable** exe, not the debug build, and exercise whatever
 the release changed:
 
 ```
-SUMATRA_EXE="$PWD/out/packages/SumatraPDF+-private-64-portable.exe" bun tests/tmp/<test>.ts
+SUMATRA_EXE="$PWD/out/packages/NektarPDF-64-portable.exe" bun tests/tmp/<test>.ts
 ```
 
 The user's own debug instance holds a lock on `libsumatrapdf.dll`, which is why
@@ -91,12 +91,12 @@ testing always goes through a `-static` exe. Always pass `-for-testing`.
 git push
 gh release create v<X.Y.Z> -R tinypocket/sumatrapdf \
   --target sumatraplus-ui-updates \
-  --title "SumatraPDF+ <X.Y.Z>" \
+  --title "NektarPDF <X.Y.Z>" \
   --notes-file <notes.md> \
-  "out/packages/SumatraPDF+-private-64-install.exe" \
-  "out/packages/SumatraPDF+-private-64-portable.exe" \
-  "out/packages/SumatraPDF+-private-arm64-install.exe" \
-  "out/packages/SumatraPDF+-private-arm64-portable.exe" \
+  "out/packages/NektarPDF-64-install.exe" \
+  "out/packages/NektarPDF-64-portable.exe" \
+  "out/packages/NektarPDF-arm64-install.exe" \
+  "out/packages/NektarPDF-arm64-portable.exe" \
   out/packages/SHA256SUMS.txt \
   update-check.txt
 ```

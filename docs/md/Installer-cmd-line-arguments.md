@@ -7,7 +7,7 @@ Available options:
 - `-install` : this triggers installation
 - `-s`, `-silent` : silent installation, doesn't show UI
 - `-d <directory>` e.g. `Sumatra-install.exe -install -d "c:\Sumatra PDF"`
-  set directory where program is installed. The default is `%LOCALAPPDATA%\SumatraPDF+` or `%PROGRAMFILES%\SumatraPDF+` with `-all-users`
+  set directory where program is installed. The default is `%LOCALAPPDATA%\NektarPDF` or `%PROGRAMFILES%\NektarPDF` with `-all-users`
 - `-x` : don't install, extract the files
   extracts files to current directory or directory provided with `-d` option
 - `-with-filter` : install search filter

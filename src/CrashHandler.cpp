@@ -511,18 +511,14 @@ void _uploadDebugReport(Str condStr, Str fileLine, bool isCrash, bool captureCal
         loga("_uploadDebugReport\n");
     }
 
-    bool shouldUpload = true;
-    // debug build is likely other people modyfing
-    bool downloadSymbols = true;
+    // Never sent anywhere: the server is that of the SumatraPDF project, who
+    // can't help with crashes of this app. The report is saved for the user.
+    bool shouldUpload = false;
+    bool downloadSymbols = false;
     if (gIsDebugBuild || gIsAsanBuild) {
         shouldUpload = false;
         downloadSymbols = false;
     }
-    if (!isCrash) {
-        // for non-crashes, don't upload in release builds (too much info)
-        shouldUpload = gIsPreReleaseBuild;
-    }
-
     if (gLocalOnlyCrashHandler) {
         InitializeDbgHelp(false);
         auto s = BuildLocalCrashInfoText(condStr, fileLine, isCrash, captureCallstack);
