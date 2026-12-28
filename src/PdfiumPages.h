@@ -13,6 +13,10 @@
 #endif
 #include "fpdfview.h"
 
+// FPDF_LoadPage, with a paperclip for each attached file that came without a
+// picture of its own: PDFium makes one up for other notes but not for those.
+FPDF_PAGE LoadPdfiumPage(FPDF_DOCUMENT doc, int pageIdx);
+
 // PDFium is not thread safe: the caller must keep every other PDFium call out
 // while this runs. One page a call, so that others get their turn.
 void AddPdfiumPage(FPDF_DOCUMENT doc, int pageIdx, TrimScanner& scanner);

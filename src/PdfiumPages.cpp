@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 struct PagePicture {
@@ -221,13 +222,61 @@ static void DrawPage(FPDF_PAGE page, float dx, float dy, bool isScan, TrimImage&
     FPDFBitmap_Destroy(bmp);
 }
 
+static void DrawPaperclip(FPDF_ANNOTATION annot) {
+    constexpr int kHiddenOrNoView = 2 | 32;
+    FS_RECTF r;
+    if (FPDFAnnot_GetSubtype(annot) != FPDF_ANNOT_FILEATTACHMENT || FPDFAnnot_HasKey(annot, "AP") ||
+        (FPDFAnnot_GetFlags(annot) & kHiddenOrNoView) || !FPDFAnnot_GetRect(annot, &r)) {
+        return;
+    }
+    float dx = fabsf(r.right - r.left);
+    float dy = fabsf(r.top - r.bottom);
+    if (dx < 1 || dy < 1) {
+        return;
+    }
+    unsigned red = 0;
+    unsigned green = 0;
+    unsigned blue = 0;
+    unsigned alpha = 0;
+    if (!FPDFAnnot_HasKey(annot, "C") ||
+        !FPDFAnnot_GetColor(annot, FPDFANNOT_COLORTYPE_Color, &red, &green, &blue, &alpha)) {
+        red = green = blue = 0;
+    }
+    // the wire is laid out in a box of 10 by 20
+    float scale = std::min(dx / 10, dy / 20);
+    float x = std::min(r.left, r.right) + (dx - 10 * scale) / 2;
+    float y = std::min(r.top, r.bottom) + (dy - 20 * scale) / 2;
+    char s[512];
+    int n = snprintf(s, sizeof(s),
+                     "q %.3f %.3f %.3f RG %.4f 0 0 %.4f %.3f %.3f cm 1.2 w 1 J 1 j "
+                     "3.5 13 m 3.5 6 l 3.5 4 6.5 4 6.5 6 c 6.5 15.5 l 6.5 19.5 1.2 19.5 1.2 15.5 c "
+                     "1.2 5 l 1.2 -0.4 8.8 -0.4 8.8 5 c 8.8 14 l S Q",
+                     red / 255.f, green / 255.f, blue / 255.f, scale, scale, x, y);
+    std::vector<FPDF_WCHAR> ws(s, s + n);
+    ws.push_back(0);
+    // only in memory: the file stays as it is
+    FPDFAnnot_SetAP(annot, FPDF_ANNOT_APPEARANCEMODE_NORMAL, ws.data());
+}
+
+FPDF_PAGE LoadPdfiumPage(FPDF_DOCUMENT doc, int pageIdx) {
+    FPDF_PAGE page = FPDF_LoadPage(doc, pageIdx);
+    int n = page ? FPDFPage_GetAnnotCount(page) : 0;
+    for (int i = 0; i < n; i++) {
+        if (FPDF_ANNOTATION annot = FPDFPage_GetAnnot(page, i)) {
+            DrawPaperclip(annot);
+            FPDFPage_CloseAnnot(annot);
+        }
+    }
+    return page;
+}
+
 void AddPdfiumPage(FPDF_DOCUMENT doc, int pageIdx, TrimScanner& scanner) {
     std::vector<TrimChar> chars;
     TrimImage image;
     float dx = 0;
     float dy = 0;
     PagePicture picture;
-    FPDF_PAGE page = FPDF_LoadPage(doc, pageIdx);
+    FPDF_PAGE page = LoadPdfiumPage(doc, pageIdx);
     if (page) {
         dx = FPDF_GetPageWidthF(page);
         dy = FPDF_GetPageHeightF(page);
