@@ -48,8 +48,12 @@ export const CANVAS_CLASS = "SUMATRA_PDF_CANVAS";
 // interfere with a running SumatraPDF, doesn't restore the previous session
 // (only opens files passed on the cmd-line) and doesn't save settings. Use
 // proc.pid with waitForFrame() to get the window.
-export function launchSumatra(args: string[]): Bun.Subprocess {
-  return Bun.spawn([EXE, "-for-testing", ...args], { stdout: "ignore", stderr: "ignore" });
+export function launchSumatra(args: string[], env: Record<string, string> = {}): Bun.Subprocess {
+  return Bun.spawn([EXE, "-for-testing", ...args], {
+    stdout: "ignore",
+    stderr: "ignore",
+    env: { ...process.env, ...env },
+  });
 }
 
 // the main SUMATRA_PDF_FRAME window of a process (0 on timeout)

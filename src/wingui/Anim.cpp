@@ -32,6 +32,13 @@ bool AnimEnabled() {
     if (!gAnimAppEnabled) {
         return false;
     }
+#if defined(DEBUG)
+    // tests: remote sessions turn animations off
+    static bool forced = GetEnvironmentVariableW(L"NEKTAR_TEST_ANIM", nullptr, 0) > 0;
+    if (forced) {
+        return true;
+    }
+#endif
     BOOL enabled = TRUE;
     if (!SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) {
         return true;

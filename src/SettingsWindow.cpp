@@ -49,6 +49,16 @@
 #include "DarkModeSubclass.h"
 #include "SettingsWindow.h"
 
+#ifndef WM_POINTERUPDATE
+#define WM_POINTERUPDATE 0x0245
+#define WM_POINTERDOWN 0x0246
+#define WM_POINTERUP 0x0247
+#endif
+
+#ifndef WM_POINTERCAPTURECHANGED
+#define WM_POINTERCAPTURECHANGED 0x024C
+#endif
+
 extern void MaybeRedrawHomePage();
 
 namespace {
@@ -684,14 +694,37 @@ constexpr int kRowDy = 72;
 constexpr int kNavRowDy = 60;
 constexpr int kWindowDx = 860;
 constexpr int kWindowDy = 600;
+// the scroll bar sits in the right padding, so its touch area (wider than what
+// is drawn) doesn't cover any control
+constexpr int kScrollHitDx = 22;
+constexpr int kScrollThumbDx = 6;
+constexpr int kScrollThumbMinDy = 40;
+// a finger has to move this far before a tap becomes a drag
+constexpr int kTouchSlop = 8;
+
+constexpr UINT_PTR kScrollTimerID = 1;
+
+#if defined(DEBUG)
+// tests/touch-settings-scroll.ts: Windows doesn't let another process send
+// WM_POINTER messages, so + 0 / 1 / 2 stand for down / update / up
+constexpr UINT WM_TEST_POINTER = WM_APP + 0x340;
+#endif
 
 } // namespace
 
 struct SettingsWnd : Wnd {
     MainWindow* win = nullptr;
     int group = 0;
-    int scrollY = 0;
+    KineticScroll scroll;
     int scrollMaxY = 0;
+    int listTop = 0;        // where the rows start, below the heading
+    Rect scrollTrack;       // empty when everything fits
+    Rect scrollThumb;       // inside scrollTrack
+    bool thumbDrag = false; // the thumb is being dragged (mouse or finger)
+    int thumbGrabY = 0;     // where in the thumb it was grabbed
+    UINT32 pointerId = 0;   // the finger or pen on the window, 0 if none
+    Point pointerStart;
+    bool pointerMoved = false; // it isn't a tap any more
     Vec<Hit> hits;
     Hit hot; // under the mouse
     bool tracking = false;
@@ -705,6 +738,12 @@ struct SettingsWnd : Wnd {
     void Click(const Hit& h);
     void ShowChoices(const SettingRow& row, const Rect& anchor);
     void Changed();
+    void SelectGroup(int idx);
+    void ScrollBy(int dy);
+    void UpdateScrollTimer();
+    bool ThumbDragBegin(Point pt);
+    void ThumbDragTo(int y);
+    bool OnPointer(UINT msg, WPARAM wparam, LPARAM lparam);
 };
 
 static SettingsWnd* gSettingsWnd = nullptr;
@@ -732,6 +771,124 @@ void SettingsWnd::Changed() {
         DarkMode::setDarkWndSafe(hwnd);
     }
     HwndInvalidate(hwnd, false);
+}
+
+void SettingsWnd::SelectGroup(int idx) {
+    if (group != idx) {
+        group = idx;
+        KsStop(scroll);
+        KsSetPos(scroll, 0);
+        UpdateScrollTimer();
+    }
+    Changed();
+}
+
+void SettingsWnd::UpdateScrollTimer() {
+    if (KsIsMoving(scroll)) {
+        SetTimer(hwnd, kScrollTimerID, kAnimTickMs, nullptr);
+    } else {
+        KillTimer(hwnd, kScrollTimerID);
+    }
+}
+
+void SettingsWnd::ScrollBy(int dy) {
+    KsScrollBy(scroll, dy);
+    UpdateScrollTimer();
+    HwndInvalidate(hwnd, false);
+}
+
+// pt is on the scroll bar: grab the thumb. Pressing beside it brings it there
+bool SettingsWnd::ThumbDragBegin(Point pt) {
+    if (scrollTrack.IsEmpty() || !scrollTrack.Contains(pt)) {
+        return false;
+    }
+    KsStop(scroll);
+    UpdateScrollTimer();
+    thumbDrag = true;
+    bool onThumb = pt.y >= scrollThumb.y && pt.y < scrollThumb.y + scrollThumb.dy;
+    thumbGrabY = onThumb ? pt.y - scrollThumb.y : scrollThumb.dy / 2;
+    ThumbDragTo(pt.y);
+    return true;
+}
+
+void SettingsWnd::ThumbDragTo(int y) {
+    int range = scrollTrack.dy - scrollThumb.dy;
+    if (range > 0) {
+        int pos = std::clamp(y - thumbGrabY - scrollTrack.y, 0, range);
+        KsSetPos(scroll, MulDiv(pos, scrollMaxY, range));
+    }
+    HwndInvalidate(hwnd, false);
+}
+
+// Fingers and pens: dragging the rows scrolls them (and a flick keeps going),
+// dragging the scroll bar moves it, and a tap is a click. Handling these means
+// Windows doesn't turn them into mouse messages.
+bool SettingsWnd::OnPointer(UINT msg, WPARAM wparam, LPARAM lparam) {
+    UINT32 id = LOWORD(wparam);
+    if (msg == WM_POINTERCAPTURECHANGED) {
+        if (pointerId == 0 || id != pointerId) {
+            return false;
+        }
+        pointerId = 0;
+        thumbDrag = false;
+        KsStop(scroll);
+        UpdateScrollTimer();
+        return true;
+    }
+    Point pt = HwndScreenToClient(hwnd, Point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+    if (msg == WM_POINTERDOWN) {
+        if (pointerId != 0) {
+            return true; // a second finger does nothing
+        }
+        HwndSetFocus(hwnd);
+        pointerId = id;
+        pointerStart = pt;
+        // touching a list that is still coasting stops it, without also
+        // changing the setting that happens to be under the finger
+        pointerMoved = KsIsMoving(scroll);
+        if (ThumbDragBegin(pt)) {
+            return true;
+        }
+        if (pt.x > DpiScale(hwnd, kNavDx) && pt.y >= listTop) {
+            KsDragBegin(scroll, pt.y);
+            UpdateScrollTimer();
+        }
+        return true;
+    }
+    if (pointerId == 0) {
+        return false;
+    }
+    if (id != pointerId) {
+        return true;
+    }
+    if (msg == WM_POINTERUPDATE) {
+        if (thumbDrag) {
+            ThumbDragTo(pt.y);
+            return true;
+        }
+        int slop = DpiScale(hwnd, kTouchSlop);
+        if (abs(pt.x - pointerStart.x) >= slop || abs(pt.y - pointerStart.y) >= slop) {
+            pointerMoved = true;
+        }
+        if (pointerMoved && KsIsDragging(scroll)) {
+            KsDragUpdate(scroll, pt.y);
+            HwndInvalidate(hwnd, false);
+        }
+        return true;
+    }
+    // WM_POINTERUP
+    bool tap = !pointerMoved && !thumbDrag;
+    pointerId = 0;
+    thumbDrag = false;
+    if (KsIsDragging(scroll)) {
+        KsDragEnd(scroll);
+        UpdateScrollTimer();
+    }
+    if (tap) {
+        // posted: a tap can open a menu, which must not run inside this message
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(pt.x, pt.y));
+    }
+    return true;
 }
 
 static void DrawSwitch(HDC hdc, HWND hwnd, Rect r, bool on, bool enabled, COLORREF panel) {
@@ -805,14 +962,15 @@ void SettingsWnd::Paint(HDC hdcWin) {
     SetTextColor(hdc, text);
     HdcDrawText(hdc, Str(g.title), heading, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX,
                 HdcGetUiFont(hdc, 22, FW_SEMIBOLD));
-    int listTop = heading.y + heading.dy + DpiScale(hwnd, 8);
+    listTop = heading.y + heading.dy + DpiScale(hwnd, 8);
     int rowDy = DpiScale(hwnd, kRowDy);
     int nVisible = 0;
     for (int i = 0; i < g.nRows; i++) {
         nVisible += RowVisible(g.rows[i]) ? 1 : 0;
     }
     scrollMaxY = std::max(0, nVisible * rowDy + pad - (rc.dy - listTop));
-    scrollY = std::clamp(scrollY, 0, scrollMaxY);
+    KsSetBounds(scroll, 0, scrollMaxY);
+    int scrollY = KsPos(scroll);
 
     int saved = SaveDC(hdc);
     IntersectClipRect(hdc, navDx + 1, listTop, rc.dx, rc.dy);
@@ -881,8 +1039,9 @@ void SettingsWnd::Paint(HDC hdcWin) {
                 SetTextColor(hdc, can ? text : muted);
                 HdcDrawText(hdc, label, br, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX,
                             HdcGetUiFont(hdc, 18, FW_SEMIBOLD));
-                if (can) {
-                    hits.Append(Hit{br, kind, i});
+                Rect visible = br.Intersect(Rect{navDx, listTop, rc.dx - navDx, rc.dy - listTop});
+                if (can && !visible.IsEmpty()) {
+                    hits.Append(Hit{visible, kind, i});
                 }
             };
             button(minus, StrL("\xE2\x88\x92"), canMinus, HitKind::Minus); // −
@@ -920,6 +1079,22 @@ void SettingsWnd::Paint(HDC hdcWin) {
     }
     RestoreDC(hdc, saved);
 
+    // the scroll bar, always there when some of the rows don't fit
+    scrollTrack = Rect{};
+    scrollThumb = Rect{};
+    if (scrollMaxY > 0) {
+        int m = DpiScale(hwnd, 4);
+        int hitDx = DpiScale(hwnd, kScrollHitDx);
+        scrollTrack = Rect{rc.dx - hitDx, listTop, hitDx, std::max(0, rc.dy - listTop - m)};
+        int viewDy = rc.dy - listTop;
+        int thumbDy = MulDiv(scrollTrack.dy, viewDy, viewDy + scrollMaxY);
+        thumbDy = std::min(std::max(thumbDy, DpiScale(hwnd, kScrollThumbMinDy)), scrollTrack.dy);
+        int thumbDx = DpiScale(hwnd, kScrollThumbDx);
+        int thumbY = scrollTrack.y + MulDiv(scrollTrack.dy - thumbDy, scrollY, scrollMaxY);
+        scrollThumb = Rect{rc.dx - m - thumbDx, thumbY, thumbDx, thumbDy};
+        FillRoundRectAA(hdc, scrollThumb, thumbDx / 2, thumbDrag ? muted : AccentColor(panel, 70));
+    }
+
     BitBlt(hdcWin, 0, 0, rc.dx, rc.dy, hdc, 0, 0, SRCCOPY);
     SelectObject(hdc, oldBmp);
     DeleteObject(bmp);
@@ -927,6 +1102,9 @@ void SettingsWnd::Paint(HDC hdcWin) {
 }
 
 Hit SettingsWnd::HitTest(Point pt) const {
+    if (scrollTrack.Contains(pt)) {
+        return Hit{};
+    }
     for (const Hit& h : hits) {
         if (h.rc.Contains(pt)) {
             return h;
@@ -958,11 +1136,7 @@ void SettingsWnd::ShowChoices(const SettingRow& row, const Rect& anchor) {
 
 void SettingsWnd::Click(const Hit& h) {
     if (h.kind == HitKind::Group) {
-        if (group != h.idx) {
-            group = h.idx;
-            scrollY = 0;
-        }
-        Changed();
+        SelectGroup(h.idx);
         return;
     }
     if (h.kind == HitKind::None) {
@@ -1008,9 +1182,12 @@ bool SettingsWnd::PreTranslateMessage(MSG& msg) {
     // Up / Down move between the groups
     if (msg.wParam == VK_UP || msg.wParam == VK_DOWN) {
         int n = (int)dimof(kGroups);
-        group = (group + (msg.wParam == VK_DOWN ? 1 : n - 1)) % n;
-        scrollY = 0;
-        Changed();
+        SelectGroup((group + (msg.wParam == VK_DOWN ? 1 : n - 1)) % n);
+        return true;
+    }
+    if (msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT) {
+        int page = std::max(DpiScale(hwnd, kRowDy), HwndClientRect(hwnd).dy - listTop - DpiScale(hwnd, kRowDy));
+        ScrollBy(msg.wParam == VK_NEXT ? page : -page);
         return true;
     }
     return false;
@@ -1030,7 +1207,48 @@ LRESULT SettingsWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         case WM_SIZE:
             HwndInvalidate(hwnd, false);
             break;
+#if defined(DEBUG)
+        case WM_TEST_POINTER:
+        case WM_TEST_POINTER + 1:
+        case WM_TEST_POINTER + 2: {
+            UINT msgs[3] = {WM_POINTERDOWN, WM_POINTERUPDATE, WM_POINTERUP};
+            OnPointer(msgs[msg - WM_TEST_POINTER], wparam, lparam);
+            return 0;
+        }
+#endif
+        case WM_POINTERDOWN:
+        case WM_POINTERUPDATE:
+        case WM_POINTERUP:
+        case WM_POINTERCAPTURECHANGED:
+            if (OnPointer(msg, wparam, lparam)) {
+                return 0;
+            }
+            break;
+        case WM_TIMER:
+            if (wparam == kScrollTimerID) {
+                KsTick(scroll);
+                UpdateScrollTimer();
+                HwndInvalidate(hwnd, false);
+                return 0;
+            }
+            break;
+        case WM_LBUTTONDOWN:
+            if (ThumbDragBegin(Point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) {
+                SetCapture(hwnd);
+                return 0;
+            }
+            break;
+        case WM_CAPTURECHANGED:
+            if (thumbDrag && pointerId == 0) {
+                thumbDrag = false;
+                HwndInvalidate(hwnd, false);
+            }
+            break;
         case WM_MOUSEMOVE: {
+            if (thumbDrag) {
+                ThumbDragTo(GET_Y_LPARAM(lparam));
+                return 0;
+            }
             if (!tracking) {
                 TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
                 TrackMouseEvent(&tme);
@@ -1050,14 +1268,17 @@ LRESULT SettingsWnd::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             HwndInvalidate(hwnd, false);
             return 0;
         case WM_LBUTTONUP: {
+            if (thumbDrag) {
+                ReleaseCapture(); // ends the drag, in WM_CAPTURECHANGED
+                return 0;
+            }
             Hit h = HitTest(Point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
             Click(h);
             return 0;
         }
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wparam);
-            scrollY = std::clamp(scrollY - delta * DpiScale(hwnd, kRowDy) / WHEEL_DELTA, 0, scrollMaxY);
-            HwndInvalidate(hwnd, false);
+            ScrollBy(-delta * DpiScale(hwnd, kRowDy) / WHEEL_DELTA);
             return 0;
         }
     }
