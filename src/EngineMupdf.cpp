@@ -4487,15 +4487,11 @@ static fz_device* NewInkBboxDevice(fz_context* ctx, fz_rect* result, fz_rect reg
     return &d->super;
 }
 
-// The bounding box of what the page draws, optionally of only what falls in
-// `region`: the display list is run with the region as its scissor, so objects
-// wholly outside it (a running header, a footer line) are skipped, and the
-// result is clipped to the region (a full-page background would otherwise
-// cover it all).
-static RectF PageContentBoxIn(EngineMupdf* e, int pageNo, const RectF* region) {
-    auto* ctx = e->Ctx();
+// The bounding box of what the page draws.
+RectF EngineMupdf::PageContentBox(int pageNo, RenderTarget /*target*/) {
+    auto* ctx = Ctx();
 
-    FzPageInfo* pageInfo = e->GetFzPageInfo(pageNo, false);
+    FzPageInfo* pageInfo = GetFzPageInfo(pageNo, false);
     if (!pageInfo) {
         // maybe should return a dummy size. not sure how this
         // will play with layout. The page should fail to render
@@ -4504,8 +4500,7 @@ static RectF PageContentBoxIn(EngineMupdf* e, int pageNo, const RectF* region) {
     }
 
     RectF mediabox = pageInfo->mediabox;
-    RectF limit = region ? region->Intersect(mediabox) : mediabox;
-    if (limit.IsEmpty()) {
+    if (mediabox.IsEmpty()) {
         return RectF();
     }
 
@@ -4513,16 +4508,12 @@ static RectF PageContentBoxIn(EngineMupdf* e, int pageNo, const RectF* region) {
     fz_display_list* keptList = nullptr;
     {
         // Hold per-page lock briefly: page bounds + (re-)acquire cached display list.
-        ScopedMutex scope(&e->renderLock);
+        ScopedMutex scope(&renderLock);
         pagerect = fz_bound_page(ctx, pageInfo->page);
         keptList = GetOrBuildPageDisplayList(pageInfo, ctx);
     }
     if (!keptList) {
-        return limit;
-    }
-    fz_rect scissor = pagerect;
-    if (region) {
-        scissor = fz_intersect_rect(pagerect, ToFzRect(limit));
+        return mediabox;
     }
 
     // Lock-free: bbox-device run on a display list is concurrency-safe.
@@ -4531,8 +4522,8 @@ static RectF PageContentBoxIn(EngineMupdf* e, int pageNo, const RectF* region) {
     fz_device* dev = nullptr;
     fz_var(dev);
     fz_try(ctx) {
-        dev = NewInkBboxDevice(ctx, &rect, scissor);
-        fz_run_display_list(ctx, keptList, dev, fz_identity, scissor, &fzcookie);
+        dev = NewInkBboxDevice(ctx, &rect, pagerect);
+        fz_run_display_list(ctx, keptList, dev, fz_identity, pagerect, &fzcookie);
         fz_close_device(ctx, dev);
     }
     fz_always(ctx) {
@@ -4541,24 +4532,16 @@ static RectF PageContentBoxIn(EngineMupdf* e, int pageNo, const RectF* region) {
     }
     fz_catch(ctx) {
         fz_report_error(ctx);
-        return limit;
+        return mediabox;
     }
 
     if (fz_is_infinite_rect(rect)) {
-        return limit;
+        return mediabox;
     }
 
-    // (an empty rect - a blank page, or nothing in the region - stays empty)
+    // (an empty rect - a blank page - stays empty)
     RectF rect2 = ToRectF(rect);
-    return rect2.Intersect(limit);
-}
-
-RectF EngineMupdf::PageContentBox(int pageNo, RenderTarget /*target*/) {
-    return PageContentBoxIn(this, pageNo, nullptr);
-}
-
-RectF EngineMupdf::PageContentBoxWithin(int pageNo, RectF region) {
-    return PageContentBoxIn(this, pageNo, &region);
+    return rect2.Intersect(mediabox);
 }
 
 RectF EngineMupdf::Transform(const RectF& rect, int pageNo, float zoom, int rotation, bool inverse) {

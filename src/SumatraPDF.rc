@@ -73,6 +73,13 @@ IDR_MANUAL_PAK          RCDATA               "..\\.work\\manual.dat"
 
 IDR_CLAUDE_MARKED_JS    RCDATA               "..\\ext\\marked\\marked.min.js"
 
+// not for 32-bit
+#if defined(PDFIUM_X64)
+IDR_PDFIUM_PAK          RCDATA               "..\\ext\\pdfium\\x64\\pdfium.lzsa"
+#elif defined(PDFIUM_ARM64)
+IDR_PDFIUM_PAK          RCDATA               "..\\ext\\pdfium\\arm64\\pdfium.lzsa"
+#endif
+
 /////////////////////////////////////////////////////////////////////////////
 
 // Icon with lowest ID value placed first to ensure application icon

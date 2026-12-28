@@ -58,8 +58,8 @@
 #include "EngineBase.h"
 #include "base/GuessFileType.h"
 #include "EngineAll.h"
+#include "MarginScan.h"
 #include "DisplayModel.h"
-#include "ScanMargins.h"
 #include "GlobalPrefs.h"
 #include "SumatraPDF.h"
 #include "PdfSync.h"
@@ -327,343 +327,6 @@ constexpr float kSmartMarginPadPt = 6.0f;
 // the least space between pages when trimming; the Android reader has the same
 constexpr int kSmartMarginGapDy = 12;
 
-// A running header or footer is a line of text that sits by itself at the top
-// or bottom of most pages - a page number, a chapter title, a book title. The
-// engine's content box counts it as content, so smart margins keeps the whole
-// band even though it carries nothing the reader is reading. Detecting it needs
-// more than one page: a single page cannot tell a header apart from the first
-// line of a paragraph.
-
-// How a line starts, if that is how footnotes start.
-enum class NoteMark : u8 {
-    None,
-    Number, // a plain number and then words: could be a page number and a title
-    Symbol, // an asterisk or a dagger
-    Raised, // a raised number: nothing else starts like that
-};
-
-// One horizontal band of text on a page, in page (unrotated, unzoomed) space.
-struct TextLine {
-    float top = 0.0f;
-    float bottom = 0.0f;
-    // The line's wording, reduced to its letters (lower case) and hashed, so
-    // the same footer on another page gets the same key whatever its page
-    // number or punctuation. A line of digits alone - a page number - gets
-    // kPageNumberKey. 0: nothing to compare (a stray mark, punctuation).
-    u32 key = 0;
-    // while the key is being built
-    u32 hash = 2166136261u;
-    int nLetters = 0;
-    bool hasDigit = false;
-    // the line starts as a footnote does; only looked for near the page's end
-    NoteMark mark = NoteMark::None;
-};
-
-constexpr u32 kPageNumberKey = 0x9e3779b9u;
-
-static void AddToLineKey(TextLine& line, int c) {
-    if (c <= 0) {
-        return;
-    }
-    if (c >= '0' && c <= '9') {
-        line.hasDigit = true;
-        return;
-    }
-    if (c >= 0x10000 || !IsCharAlphaW((WCHAR)c)) {
-        return;
-    }
-    WCHAR lower = (WCHAR)(uintptr_t)CharLowerW((LPWSTR)(uintptr_t)(WCHAR)c);
-    line.hash = (line.hash ^ (u32)lower) * 16777619u; // FNV-1a
-    line.nLetters++;
-}
-
-static void FinishLineKey(TextLine& line) {
-    if (line.nLetters >= 2) {
-        line.key = line.hash ? line.hash : 1;
-    } else if (line.nLetters == 0 && line.hasDigit) {
-        line.key = kPageNumberKey;
-    }
-}
-
-// Two candidate bands are "the same header" when they sit at the same height.
-// Wording is deliberately NOT compared: in a book divided into sections the
-// running header carries the section's name, so it reads differently on every
-// sampled page while being the same header throughout.
-static bool SameBand(const TextLine& a, const TextLine& b) {
-    constexpr float kBandTol = 3.0f;
-    return fabsf(a.top - b.top) <= kBandTol && fabsf(a.bottom - b.bottom) <= kBandTol;
-}
-
-struct LineChar {
-    int c = 0;
-    Rect r;
-};
-
-static bool IsRaisedDigit(int c) {
-    return c == 0xb9 || c == 0xb2 || c == 0xb3 || c == 0x2070 || (c >= 0x2074 && c <= 0x2079);
-}
-
-static bool IsNoteSymbol(int c) {
-    return c == '*' || c == 0x2020 || c == 0x2021 || c == 0xa7 || c == 0xb6 || c == 0x2217;
-}
-
-// `chars` are the line's characters. The Android reader (RunningText.kt,
-// noteMark) has the same rules.
-static NoteMark FindNoteMark(Vec<LineChar>& chars) {
-    VecSort(chars, [](const LineChar* a, const LineChar* b) -> int { return a->r.x - b->r.x; });
-    int n = len(chars);
-    int i = 0;
-    if (i < n && (chars[i].c == '(' || chars[i].c == '[')) {
-        i++;
-    }
-    if (i >= n) {
-        return NoteMark::None;
-    }
-    if (IsRaisedDigit(chars[i].c)) {
-        return NoteMark::Raised;
-    }
-    if (IsNoteSymbol(chars[i].c)) {
-        return NoteMark::Symbol;
-    }
-    int nDigits = 0;
-    while (i + nDigits < n && chars[i + nDigits].c >= '0' && chars[i + nDigits].c <= '9') {
-        nDigits++;
-    }
-    if (nDigits == 0 || nDigits > 3) {
-        return NoteMark::None;
-    }
-    // where the letters stand; the middle one, as some hang below the line
-    Vec<float> bottoms;
-    Vec<float> heights;
-    for (const LineChar& lc : chars) {
-        if (lc.c < 0x10000 && IsCharAlphaW((WCHAR)lc.c)) {
-            bottoms.Append((float)(lc.r.y + lc.r.dy));
-            heights.Append((float)lc.r.dy);
-        }
-    }
-    if (len(bottoms) < 2) {
-        return NoteMark::None;
-    }
-    auto cmp = [](const float* a, const float* b) -> int { return *a < *b ? -1 : (*a > *b ? 1 : 0); };
-    VecSort(bottoms, cmp);
-    VecSort(heights, cmp);
-    float baseline = bottoms[len(bottoms) / 2];
-    float height = heights[len(heights) / 2];
-    const Rect& digit = chars[i].r;
-    bool raised = (float)(digit.y + digit.dy) + height * 0.15f <= baseline;
-    return raised ? NoteMark::Raised : NoteMark::Number;
-}
-
-constexpr int kMaxNoteLines = 8; // from the page's end up
-
-// Group a page's per-codepoint boxes into lines. Boxes whose vertical spans
-// overlap belong to the same line; anything smaller than a hair is dropped so
-// stray marks do not become a line of their own.
-static void CollectTextLines(EngineBase* engine, int pageNo, Vec<TextLine>& out) {
-    // the engine caches this, so re-laying out a page does not re-extract it
-    int nCodepoints = 0; // GetTextForPage reports codepoints, one per coords entry
-    Rect* coords = nullptr;
-    Str text = engine->GetTextForPage(pageNo, &nCodepoints, &coords);
-    if (!coords || !text) {
-        return;
-    }
-    int byteIdx = 0; // the text is UTF-8, walked in step with the boxes
-    for (int i = 0; i < nCodepoints; i++) {
-        int c = byteIdx < text.len ? Utf8CodepointNext(text, byteIdx) : 0;
-        Rect r = coords[i];
-        if (r.dy <= 0 || r.dx <= 0) {
-            continue; // spaces and newlines usually carry an empty box
-        }
-        // but not always: some documents set stray spaces in a tiny font below
-        // the footer, which then became the page's "last line"
-        if (c > 0 && c < 0x10000 && iswspace((wint_t)c)) {
-            continue;
-        }
-        float top = (float)r.y;
-        float bottom = (float)(r.y + r.dy);
-        TextLine* into = nullptr;
-        for (TextLine& line : out) {
-            // any vertical overlap at all: superscripts and accents ride along
-            if (top < line.bottom && bottom > line.top) {
-                line.top = std::min(line.top, top);
-                line.bottom = std::max(line.bottom, bottom);
-                into = &line;
-                break;
-            }
-        }
-        if (!into) {
-            TextLine line;
-            line.top = top;
-            line.bottom = bottom;
-            out.Append(line);
-            into = &out.Last();
-        }
-        AddToLineKey(*into, c);
-    }
-    // sorted top-down, so the first and last entries are the candidate bands
-    VecSort(out, [](const TextLine* a, const TextLine* b) -> int {
-        float d = a->top - b->top;
-        return d < 0 ? -1 : (d > 0 ? 1 : 0);
-    });
-    // A line only grows after it was created, so two lines that end up
-    // overlapping are never joined above: a footer with a short line beside a
-    // taller one (a URL next to a two-line copyright notice) came out as two
-    // overlapping lines, the "gap" before the last one was negative, and the
-    // footer was never found. Join them now.
-    int n = 0;
-    for (int i = 0; i < len(out); i++) {
-        if (n > 0 && out[i].top < out[n - 1].bottom) {
-            TextLine& into = out[n - 1];
-            into.bottom = std::max(into.bottom, out[i].bottom);
-            into.hash = (into.hash * 16777619u) ^ out[i].hash;
-            into.nLetters += out[i].nLetters;
-            into.hasDigit = into.hasDigit || out[i].hasDigit;
-            continue;
-        }
-        out[n++] = out[i];
-    }
-    if (n < len(out)) {
-        out.RemoveAt(n, len(out) - n);
-    }
-    for (TextLine& line : out) {
-        FinishLineKey(line);
-    }
-    int firstMarked = std::max(0, len(out) - kMaxNoteLines);
-    if (firstMarked >= len(out)) {
-        return;
-    }
-    Vec<Vec<LineChar>*> lineChars;
-    for (int i = firstMarked; i < len(out); i++) {
-        lineChars.Append(new Vec<LineChar>());
-    }
-    byteIdx = 0;
-    for (int i = 0; i < nCodepoints; i++) {
-        int c = byteIdx < text.len ? Utf8CodepointNext(text, byteIdx) : 0;
-        Rect r = coords[i];
-        if (c <= 0 || r.dy <= 0 || r.dx <= 0 || (c < 0x10000 && iswspace((wint_t)c))) {
-            continue;
-        }
-        for (int k = 0; k < len(lineChars); k++) {
-            const TextLine& line = out[firstMarked + k];
-            if ((float)r.y >= line.top && (float)(r.y + r.dy) <= line.bottom) {
-                lineChars[k]->Append({c, r});
-                break;
-            }
-        }
-    }
-    for (int k = 0; k < len(lineChars); k++) {
-        out[firstMarked + k].mark = FindNoteMark(*lineChars[k]);
-        delete lineChars[k];
-    }
-}
-
-// A candidate band has to be separated from the body by a gap noticeably larger
-// than the line spacing in the body itself, or every first line of every
-// paragraph would qualify.
-static float BodyLineGap(const Vec<TextLine>& lines) {
-    if (len(lines) < 3) {
-        return 0.0f;
-    }
-    // the median gap between consecutive body lines, ignoring the two ends
-    Vec<float> gaps;
-    for (int i = 2; i < len(lines) - 1; i++) {
-        gaps.Append(lines[i].top - lines[i - 1].bottom);
-    }
-    if (len(gaps) == 0) {
-        return 0.0f;
-    }
-    VecSort(gaps, [](const float* a, const float* b) -> int {
-        float d = *a - *b;
-        return d < 0 ? -1 : (d > 0 ? 1 : 0);
-    });
-    return gaps[len(gaps) / 2];
-}
-
-// Engine-only, so the background scan can run it off the UI thread.
-static void DetectRunningHeaderFooterIn(EngineBase* engine, float* topOut, float* bottomOut) {
-    *topOut = 0.0f;
-    *bottomOut = 0.0f;
-    int nPages = engine ? engine->PageCount() : 0;
-    if (nPages < 3) {
-        return; // nothing to compare against
-    }
-
-    // sample rather than read every page: text extraction is not cheap
-    constexpr int kMaxSamples = 6;
-    int step = std::max(1, nPages / kMaxSamples);
-    // every page's candidate band, or an empty one where the page had none
-    Vec<TextLine> headerCands;
-    Vec<TextLine> footerCands;
-    int sampled = 0;
-    for (int pageNo = 1; pageNo <= nPages && sampled < kMaxSamples; pageNo += step) {
-        RectF media = engine->PageMediabox(pageNo);
-        if (media.IsEmpty()) {
-            continue;
-        }
-        Vec<TextLine> lines;
-        CollectTextLines(engine, pageNo, lines);
-        if (len(lines) < 4) {
-            continue; // a title page or a plate: not enough body to judge
-        }
-        sampled++;
-        float bodyGap = BodyLineGap(lines);
-        // a header has to stand off by more than one blank body line
-        float minGap = std::max(bodyGap * 1.8f, 6.0f);
-
-        const TextLine& first = lines[0];
-        float firstGap = lines[1].top - first.bottom;
-        // near the top edge, not a heading halfway down the page
-        bool nearTop = (first.top - media.y) < media.dy * 0.14f;
-        // and running-header sized: a section title or a slide heading is set
-        // large, a running header is one small line
-        bool thinTop = (first.bottom - first.top) <= media.dy * 0.06f;
-        if (firstGap >= minGap && nearTop && thinTop) {
-            headerCands.Append(first);
-        }
-
-        const TextLine& last = lines[len(lines) - 1];
-        float lastGap = last.top - lines[len(lines) - 2].bottom;
-        bool nearBottom = (media.y + media.dy - last.bottom) < media.dy * 0.14f;
-        bool thinBottom = (last.bottom - last.top) <= media.dy * 0.06f;
-        if (lastGap >= minGap && nearBottom && thinBottom) {
-            footerCands.Append(last);
-        }
-    }
-    if (sampled < 2) {
-        return;
-    }
-
-    // The band the most pages agree on wins, rather than whichever page
-    // happened to be sampled first - one odd page must not lock out the real
-    // header. "Most pages", not "some", so a lone pull quote or a single
-    // chapter title never crops the whole book.
-    auto modalBand = [](const Vec<TextLine>& cands, int nSampled, TextLine* out) -> bool {
-        int best = 0;
-        for (const TextLine& a : cands) {
-            int n = 0;
-            for (const TextLine& b : cands) {
-                if (SameBand(a, b)) {
-                    n++;
-                }
-            }
-            if (n > best) {
-                best = n;
-                *out = a;
-            }
-        }
-        return best * 2 > nSampled;
-    };
-
-    TextLine band;
-    if (modalBand(headerCands, sampled, &band)) {
-        *topOut = band.bottom - engine->PageMediabox(1).y;
-    }
-    if (modalBand(footerCands, sampled, &band)) {
-        RectF media = engine->PageMediabox(1);
-        *bottomOut = media.y + media.dy - band.top;
-    }
-}
-
 // The synchronous form, for the manual trim dialog's suggestion; layout gets
 // the same result from the background scan instead.
 void DisplayModel::DetectRunningHeaderFooter() const {
@@ -671,7 +334,7 @@ void DisplayModel::DetectRunningHeaderFooter() const {
         return;
     }
     smartHfChecked = true;
-    DetectRunningHeaderFooterIn(engine, &smartHfTopPt, &smartHfBottomPt);
+    ScanRunningBands(engine, &smartHfTopPt, &smartHfBottomPt);
 }
 
 int DisplayModel::PageMarginExpandedEdges(int pageNo) const {
@@ -717,377 +380,8 @@ int DisplayModel::PageMarginTrimmedEdges(int pageNo) const {
     return edges;
 }
 
-// The body of one page: the text between a running header and a running footer.
-// Detection says whether this document has them at all; this says whether THIS
-// page carries one, and where its real text starts and ends. Both halves
-// matter: trimming only to the header band would leave the whole gap between
-// the last body line and the footer, and trimming a page that has no header
-// would eat whatever sits above its first line - a plate, a title ornament.
-// A lone line at the very edge of one page, standing off from the rest by a
-// gap no body spacing produces: a source URL under a hymn, a page number, a
-// date line. The document-wide pass needs most sampled pages to agree on a
-// band, and a book whose pages vary in layout (a Menaion, where one page ends
-// with a URL and the next with nothing) never reaches that agreement - so each
-// page is also judged on its own, with stricter thresholds since there is no
-// second page to confirm it against.
-static bool IsLoneEdgeLine(const Vec<TextLine>& lines, int idx, bool atBottom, const RectF& media) {
-    int n = len(lines);
-    if (n < 3 || idx < 0 || idx >= n) {
-        return false;
-    }
-    const TextLine& line = lines[idx];
-    const TextLine& neighbor = atBottom ? lines[idx - 1] : lines[idx + 1];
-    if (atBottom ? idx != n - 1 : idx != 0) {
-        return false;
-    }
-    float gap = atBottom ? line.top - neighbor.bottom : neighbor.top - line.bottom;
-    float bodyGap = BodyLineGap(lines);
-    float minGap = std::max(bodyGap * 2.0f, 8.0f);
-    float edgeDist = atBottom ? (media.y + media.dy - line.bottom) : (line.top - media.y);
-    bool nearEdge = edgeDist < media.dy * 0.12f;
-    bool thin = (line.bottom - line.top) <= media.dy * 0.05f;
-    return gap >= minGap && nearEdge && thin;
-}
-
-// A line that repeats - the same wording at the same height - as the first (or
-// last) line of many pages is a running header (footer), however little it
-// stands off from the body. The band detection above wants a gap wider than
-// the body's line spacing, which a page of music never shows: its text is
-// lyrics, with whole staves between the lines, so a copyright footer 30pt
-// under the last line looked like one more line of lyrics. Wording is compared
-// here, so the pages need not all agree: a quarter of them is enough (and at
-// least two), which also covers footers only on odd or on even pages, and a
-// URL under some hymns of a Menaion but not others.
-struct RepeatedLine {
-    u32 key = 0;
-    float top = 0.0f;
-};
-
-constexpr int kMaxRepeatedEdgeLines = 3;
-
-// `lines` holds every page's lines back to back; page i's run from
-// starts[i] to starts[i + 1]
-static void FindRepeatedEdgeLines(const Vec<TextLine>& lines, const Vec<int>& starts, bool atBottom,
-                                  Vec<RepeatedLine>& out) {
-    struct Cand {
-        u32 key;
-        float top;
-        int count;
-    };
-    Vec<Cand> cands;
-    int nPagesWithText = 0;
-    for (int p = 0; p + 1 < len(starts); p++) {
-        int b = starts[p];
-        int e = starts[p + 1];
-        if (e - b < 2) {
-            continue;
-        }
-        nPagesWithText++;
-        // a footer can be more than one line (a URL above a copyright
-        // notice), so the few lines nearest the edge are all candidates;
-        // ComputePageBody only strips them from the edge inwards
-        int nEdge = std::min(kMaxRepeatedEdgeLines, e - b - 1);
-        for (int k = 0; k < nEdge; k++) {
-            const TextLine& l = atBottom ? lines[e - 1 - k] : lines[b + k];
-            if (l.key == 0) {
-                continue;
-            }
-            bool found = false;
-            for (Cand& c : cands) {
-                if (c.key == l.key && fabsf(c.top - l.top) <= 3.0f) {
-                    c.count++;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                cands.Append({l.key, l.top, 1});
-            }
-        }
-    }
-    int minPages = std::max(2, (nPagesWithText + 3) / 4);
-    for (const Cand& c : cands) {
-        if (c.count >= minPages) {
-            out.Append({c.key, c.top});
-        }
-    }
-}
-
-static bool IsRepeatedLine(const TextLine& line, const Vec<RepeatedLine>& repeated) {
-    for (const RepeatedLine& r : repeated) {
-        if (r.key == line.key && fabsf(r.top - line.top) <= 3.0f) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Is the wording of `line`, on page `page`, also at that height near the end of
-// another page? `lines` and `starts` as in FindRepeatedEdgeLines.
-static bool IsOnAnotherPage(const TextLine& line, int page, const Vec<TextLine>& lines, const Vec<int>& starts) {
-    for (int p = 0; p + 1 < len(starts); p++) {
-        if (p == page) {
-            continue;
-        }
-        for (int i = std::max(starts[p], starts[p + 1] - kMaxRepeatedEdgeLines); i < starts[p + 1]; i++) {
-            if (lines[i].key == line.key && fabsf(lines[i].top - line.top) <= 3.0f) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-// The last footnote line among those of page `page` taken for a footer (from
-// firstFooter to the page's end), or -1. footerTop: where the document-wide
-// footer band starts.
-static int FindFootnote(const Vec<TextLine>& lines, int firstFooter, float footerTop, int page,
-                        const Vec<TextLine>& allLines, const Vec<int>& starts) {
-    int found = -1;
-    for (int i = firstFooter; i < len(lines); i++) {
-        const TextLine& line = lines[i];
-        if (line.key == 0 || line.key == kPageNumberKey) {
-            continue; // no words: a page number, however it is written
-        }
-        // the lines above it that follow each other closely are the same note,
-        // which can start further up
-        int start = i;
-        while (start > 0 && start > i - kMaxNoteLines && lines[start].mark == NoteMark::None &&
-               lines[start].top - lines[start - 1].bottom < (lines[start].bottom - lines[start].top) * 0.9f) {
-            start--;
-        }
-        NoteMark mark = lines[start].mark;
-        if (mark == NoteMark::None || (mark == NoteMark::Number && lines[start].top >= footerTop)) {
-            continue;
-        }
-        // "12 The Title" is a footer when the title is on other pages too; a
-        // raised number is a note even if it says "Ibid." like the last one
-        bool sure = mark == NoteMark::Raised && start == i;
-        if (sure || !IsOnAnotherPage(line, page, allLines, starts)) {
-            found = i;
-        }
-    }
-    return found;
-}
-
-// Engine-only, so the background scan can run it off the UI thread. hfTopPt /
-// hfBottomPt are the document-wide running bands (0 when there are none);
-// repeatedTop / repeatedBottom the lines that repeat word for word at the top /
-// bottom of many pages (FindRepeatedEdgeLines). allLines / starts are every
-// page's lines, which tell a footnote from a footer; with keepFootnotes one is
-// part of the body.
-static bool ComputePageBody(EngineBase* engine, int pageNo, const Vec<TextLine>& lines, float hfTopPt, float hfBottomPt,
-                            const Vec<RepeatedLine>& repeatedTop, const Vec<RepeatedLine>& repeatedBottom,
-                            const Vec<TextLine>& allLines, const Vec<int>& starts, bool keepFootnotes,
-                            DisplayModel::PageBody* out) {
-    *out = DisplayModel::PageBody();
-    RectF media = engine->PageMediabox(pageNo);
-    if (media.IsEmpty()) {
-        return false;
-    }
-    if (len(lines) < 2) {
-        return false; // no body to speak of: leave this page alone
-    }
-    // a little slack, so a header that sits a point lower on one page than on
-    // the sampled ones is still recognised as the header
-    constexpr float kBandSlack = 2.0f;
-    float headerBottom = media.y + hfTopPt + kBandSlack;
-    float footerTop = media.y + media.dy - hfBottomPt - kBandSlack;
-    int first = -1;
-    int last = -1;
-    for (int i = 0; i < len(lines); i++) {
-        bool isHeader = hfTopPt > 0.0f && lines[i].bottom <= headerBottom;
-        bool isFooter = hfBottomPt > 0.0f && lines[i].top >= footerTop;
-        if (isHeader) {
-            out->hasHeader = true;
-            continue;
-        }
-        if (isFooter) {
-            out->hasFooter = true;
-            continue;
-        }
-        if (first < 0) {
-            first = i;
-        }
-        last = i;
-    }
-    // the lines repeated word for word at the top / bottom of many pages
-    if (!out->hasHeader && first == 0) {
-        while (first < kMaxRepeatedEdgeLines && first < last && IsRepeatedLine(lines[first], repeatedTop)) {
-            out->hasHeader = true;
-            first++;
-        }
-    }
-    int n = len(lines);
-    if (!out->hasFooter && last == n - 1) {
-        while (n - 1 - last < kMaxRepeatedEdgeLines && last > first && IsRepeatedLine(lines[last], repeatedBottom)) {
-            out->hasFooter = true;
-            last--;
-        }
-    }
-    // this page's own lone edge lines, where the document-wide bands did not
-    // account for them (or the document has none)
-    if (!out->hasHeader && first >= 0 && IsLoneEdgeLine(lines, first, false, media)) {
-        out->hasHeader = true;
-        first++;
-    }
-    if (!out->hasFooter && last > first && IsLoneEdgeLine(lines, last, true, media)) {
-        out->hasFooter = true;
-        last--;
-    }
-    if (out->hasFooter && last >= 0) {
-        float bandTop = hfBottomPt > 0.0f ? footerTop : FLT_MAX;
-        int note = FindFootnote(lines, last + 1, bandTop, pageNo - 1, allLines, starts);
-        out->hasFootnote = note >= 0;
-        if (out->hasFootnote && keepFootnotes) {
-            last = note;
-            out->hasFooter = last < n - 1;
-        }
-    }
-    if (first < 0 || last < first) {
-        return false; // the whole page looked like header/footer: do not crop it
-    }
-    // The body is what the page draws between the header and the footer -
-    // drawings as well as text. Cropping to the text lines alone cut the
-    // staff off the top of a page of music, whose first text is the lyrics
-    // under it.
-    float regionTop = media.y;
-    float regionBottom = media.y + media.dy;
-    for (int i = 0; i < first; i++) {
-        regionTop = std::max(regionTop, lines[i].bottom + 0.5f);
-    }
-    for (int i = last + 1; i < n; i++) {
-        regionBottom = std::min(regionBottom, lines[i].top - 0.5f);
-    }
-    if (regionBottom <= regionTop) {
-        return false;
-    }
-    RectF region{media.x, regionTop, media.dx, regionBottom - regionTop};
-    RectF body = engine->PageContentBoxWithin(pageNo, region);
-    if (body.IsEmpty()) {
-        return false;
-    }
-    float limitTop = regionTop;
-    float limitBottom = regionBottom;
-    // A rule under a header (over a footer) goes with it: a thin drawing on
-    // its own at the edge of the body, with a clear gap before what follows.
-    // Kept as body it held the crop at the rule, and the padding around the
-    // body brought half the header's text back into view.
-    // The strip is generous because a stroked line's box is padded for its
-    // joins; it only counts if no text line falls in it, so a small first line
-    // of text is never taken for a rule.
-    constexpr float kRuleDy = 8.0f;
-    // enough to tell that nothing crosses the strip's end; a handwritten note
-    // can start right under it
-    constexpr float kRuleGap = 0.5f;
-    if (out->hasHeader) {
-        float ruleBottom = body.y + kRuleDy;
-        float bodyBottom = body.y + body.dy;
-        bool noText = lines[first].top >= ruleBottom;
-        RectF rest =
-            engine->PageContentBoxWithin(pageNo, RectF{media.x, ruleBottom, media.dx, bodyBottom - ruleBottom});
-        if (noText && !rest.IsEmpty() && rest.y >= ruleBottom + kRuleGap) {
-            limitTop = ruleBottom;
-            body = RectF{body.x, rest.y, body.dx, bodyBottom - rest.y};
-        }
-    }
-    if (out->hasFooter) {
-        float ruleTop = body.y + body.dy - kRuleDy;
-        bool noText = lines[last].bottom <= ruleTop;
-        RectF rest = engine->PageContentBoxWithin(pageNo, RectF{media.x, body.y, media.dx, ruleTop - body.y});
-        if (noText && !rest.IsEmpty() && rest.y + rest.dy <= ruleTop - kRuleGap) {
-            limitBottom = ruleTop;
-            body.dy = rest.y + rest.dy - body.y;
-        }
-    }
-    out->top = body.y;
-    out->bottom = body.y + body.dy;
-    out->limitTop = limitTop;
-    out->limitBottom = limitBottom;
-    return true;
-}
-
-// --- scanned pages ----------------------------------------------------------
-// A scanned book is one image per page, and the image covers the whole page:
-// what the page draws says nothing about where its margins end, and there is
-// no text to read either. The page is rendered small (a few milliseconds) and
-// the ink is found in the pixels instead.
-
-// a row counts as inked when this much of its width is darker than the paper
-constexpr float kInkRowFraction = 0.01f;
-
-// The brightness of every pixel of the page, rendered small: enough to see a
-// line of text, small enough to be cheap on a book of hundreds of pages.
-static bool RenderPageBrightness(EngineBase* engine, int pageNo, const RectF& media, Vec<u8>& lum, int* dx, int* dy) {
-    if (media.IsEmpty()) {
-        return false;
-    }
-    // a pixel less than the limit, as the renderer may round up
-    float zoom = std::min((float)kScanPageDx / media.dx, (float)(kScanPageDy - 1) / media.dy);
-    RenderPageArgs args(pageNo, zoom, 0);
-    Pixmap* pix = engine->RenderPage(args);
-    if (!pix || !pix->data || pix->width < 8 || pix->height < 8) {
-        FreePixmap(pix);
-        return false;
-    }
-    *dx = pix->width;
-    *dy = pix->height;
-    bool ok = PixmapBrightness(pix, lum);
-    FreePixmap(pix);
-    return ok;
-}
-
-static bool ComputeInkBox(const Vec<u8>& lum, int w, int h, const RectF& media, RectF* out) {
-    // the paper's own shade, so a grey or yellowed scan is not all "ink":
-    // the brightness nine tenths of the pixels are below
-    Vec<u8> sorted = lum;
-    VecSort(sorted, [](const u8* a, const u8* b) -> int { return (int)*a - (int)*b; });
-    int paper = sorted[(int)(len(sorted) * 0.9)];
-    int threshold = std::max(24, paper - 48);
-    int minDark = std::max(2, (int)(w * kInkRowFraction));
-
-    int top = -1;
-    int bottom = -1;
-    int left = w;
-    int right = -1;
-    for (int y = 0; y < h; y++) {
-        int dark = 0;
-        int rowLeft = w;
-        int rowRight = -1;
-        for (int x = 0; x < w; x++) {
-            if (lum[y * w + x] < threshold) {
-                dark++;
-                rowLeft = std::min(rowLeft, x);
-                rowRight = std::max(rowRight, x);
-            }
-        }
-        if (dark >= minDark) {
-            if (top < 0) {
-                top = y;
-            }
-            bottom = y;
-            left = std::min(left, rowLeft);
-            right = std::max(right, rowRight);
-        }
-    }
-    if (top < 0 || bottom <= top) {
-        return false; // a blank page: leave it alone
-    }
-    // one pixel of slack, so a stroke's faint edge is not clipped
-    float sx = media.dx / (float)w;
-    float sy = media.dy / (float)h;
-    float y0 = media.y + std::max(0, top - 1) * sy;
-    float y1 = media.y + std::min(h, bottom + 2) * sy;
-    float x0 = media.x + std::max(0, left - 1) * sx;
-    float x1 = media.x + std::min(w, right + 2) * sx;
-    *out = RectF{x0, y0, std::max(1.0f, x1 - x0), std::max(1.0f, y1 - y0)};
-    return true;
-}
-
 // --- background smart-margin scan ------------------------------------------
-// Text extraction for every page of a long book takes many seconds, which used
-// to happen inside the first layout, on the UI thread. The scan does it on a
-// worker: the document-wide bands first (when enabled), then each page's body.
+// Reading every page of a long book takes seconds. A worker does it (MarginScan).
 // Results land on the UI thread in one batch, the layout is redone once with
 // the view held in place, and progress reaches the window through the
 // controller callback. A model that went away meanwhile is recognised by its
@@ -1099,11 +393,7 @@ struct SmartMarginScan {
     DisplayModel* dm = nullptr;
     int gen = 0;
     EngineBase* engine = nullptr; // held with a ref for the scan's duration
-    bool detectRunningBands = false;
-    int nPages = 0;
-    float hfTopPt = 0.0f;
-    float hfBottomPt = 0.0f;
-    Vec<DisplayModel::PageBodyCache> results;
+    MarginScanResult result;
 };
 
 struct SmartMarginProgress {
@@ -1112,146 +402,6 @@ struct SmartMarginProgress {
     int done = 0;
     int total = 0;
 };
-
-// Reading every page of a 600-page scan takes tens of seconds, and nothing
-// about the result changes until the file does - so the scan's output is kept
-// next to the settings, keyed by the document's path, size and timestamp. A
-// stale or foreign file simply misses and the scan runs as before. The ⋯ menu's
-// "Rescan margins" deletes the entry (ForgetSmartMarginCache).
-constexpr u32 kSmartCacheMagic = 0x314d5343; // "CSM1"
-// 2: overlapping text lines are joined and stray spaces ignored, which finds
-// footers version 1 missed
-// 3: headers and footers of scanned pages are found by their look
-// 5: blank text no longer counts as content
-// 6: footnotes are told from footers
-constexpr u32 kSmartCacheVersion = 6;
-
-struct SmartMarginCacheHeader {
-    u32 magic;
-    u32 version;
-    u32 entrySize; // sizeof(PageBodyCache): a layout change invalidates the file
-    i32 nPages;
-    u32 flags; // bit 0: the running-header/footer pass was part of the scan
-    u32 pathHash;
-    i64 fileSize;
-    u64 fileTime;
-    float hfTopPt;
-    float hfBottomPt;
-};
-
-static u64 SmartCachePathHash(Str path) {
-    u64 h = 1469598103934665603ull;
-    for (int i = 0; i < path.len; i++) {
-        // the path is matched case-insensitively, as the filesystem does
-        char c = path.s[i];
-        if (c >= 'A' && c <= 'Z') {
-            c = (char)(c - 'A' + 'a');
-        }
-        h = (h ^ (u8)c) * 1099511628211ull;
-    }
-    return h;
-}
-
-static TempStr SmartCachePathTemp(Str docPath) {
-    if (docPath.len == 0) {
-        return {};
-    }
-    TempStr dir = GetPathInAppDataDirTemp(StrL("smartmargins"));
-    if (!dir) {
-        return {};
-    }
-    if (!dir::Exists(dir) && !dir::Create(dir)) {
-        return {};
-    }
-    TempStr name = fmt("%016llx.bin", (unsigned long long)SmartCachePathHash(docPath));
-    return path::JoinTemp(dir, name);
-}
-
-static void SmartCacheFileKey(Str docPath, i64* sizeOut, u64* timeOut) {
-    *sizeOut = file::GetSize(docPath);
-    FILETIME ft = file::GetModificationTime(docPath);
-    *timeOut = ((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-}
-
-static bool LoadSmartMarginCache(SmartMarginScan* s) {
-    Str docPath = s->engine->FilePath();
-    TempStr cachePath = SmartCachePathTemp(docPath);
-    if (!cachePath) {
-        return false;
-    }
-    Str data = file::ReadFile(cachePath);
-    if (!data.s) {
-        return false;
-    }
-    defer {
-        str::Free(data);
-    };
-    SmartMarginCacheHeader h;
-    int entries = s->nPages;
-    i64 want = (i64)sizeof(h) + (i64)entries * (i64)sizeof(DisplayModel::PageBodyCache);
-    if (data.len != want) {
-        return false;
-    }
-    memcpy(&h, data.s, sizeof(h));
-    i64 fileSize = 0;
-    u64 fileTime = 0;
-    SmartCacheFileKey(docPath, &fileSize, &fileTime);
-    u32 flags = s->detectRunningBands ? 1 : 0;
-    bool ok = h.magic == kSmartCacheMagic && h.version == kSmartCacheVersion &&
-              h.entrySize == (u32)sizeof(DisplayModel::PageBodyCache) && h.nPages == entries && h.flags == flags &&
-              h.pathHash == (u32)SmartCachePathHash(docPath) && h.fileSize == fileSize && h.fileTime == fileTime;
-    if (!ok) {
-        return false;
-    }
-    s->hfTopPt = h.hfTopPt;
-    s->hfBottomPt = h.hfBottomPt;
-    const u8* p = (const u8*)data.s + sizeof(h);
-    for (int i = 0; i < entries; i++) {
-        DisplayModel::PageBodyCache e;
-        memcpy(&e, p + (size_t)i * sizeof(e), sizeof(e));
-        s->results.Append(e);
-    }
-    return true;
-}
-
-static void SaveSmartMarginCache(SmartMarginScan* s) {
-    Str docPath = s->engine->FilePath();
-    TempStr cachePath = SmartCachePathTemp(docPath);
-    if (!cachePath || len(s->results) != s->nPages) {
-        return;
-    }
-    SmartMarginCacheHeader h{};
-    h.magic = kSmartCacheMagic;
-    h.version = kSmartCacheVersion;
-    h.entrySize = (u32)sizeof(DisplayModel::PageBodyCache);
-    h.nPages = s->nPages;
-    h.flags = s->detectRunningBands ? 1 : 0;
-    h.pathHash = (u32)SmartCachePathHash(docPath);
-    SmartCacheFileKey(docPath, &h.fileSize, &h.fileTime);
-    h.hfTopPt = s->hfTopPt;
-    h.hfBottomPt = s->hfBottomPt;
-    size_t entryBytes = (size_t)s->nPages * sizeof(DisplayModel::PageBodyCache);
-    size_t total = sizeof(h) + entryBytes;
-    u8* buf = AllocArray<u8>((int)total);
-    if (!buf) {
-        return;
-    }
-    memcpy(buf, &h, sizeof(h));
-    for (int i = 0; i < s->nPages; i++) {
-        memcpy(buf + sizeof(h) + (size_t)i * sizeof(DisplayModel::PageBodyCache), &s->results[i],
-               sizeof(DisplayModel::PageBodyCache));
-    }
-    file::WriteFile(cachePath, Str((char*)buf, (int)total));
-    free(buf);
-}
-
-// the ⋯ menu's "Rescan margins": drop what was remembered for this document
-void ForgetSmartMarginCache(Str docPath) {
-    TempStr cachePath = SmartCachePathTemp(docPath);
-    if (cachePath) {
-        file::Delete(cachePath);
-    }
-}
 
 static bool SmartScanIsCurrent(DisplayModel* dm, int gen) {
     return gLiveDisplayModels.Contains(dm) && dm->smartScanGen == gen;
@@ -1268,22 +418,17 @@ static void SmartMarginScanFinishedUi(SmartMarginScan* s) {
     DisplayModel* dm = s->dm;
     if (SmartScanIsCurrent(dm, s->gen)) {
         dm->smartScanRunning = false;
-        // a scan run with header detection off never looked for the bands:
-        // its zeros mean "not looked", not "none found", and marking them
-        // checked made the Trim dialog's suggestion (DetectRunningHeaderFooter)
-        // skip its own look and propose nothing
-        if (s->detectRunningBands) {
-            dm->smartHfChecked = true;
-            dm->smartHfTopPt = s->hfTopPt;
-            dm->smartHfBottomPt = s->hfBottomPt;
-        }
-        dm->pageBodies.Reset();
-        for (int i = 0; i < len(s->results); i++) {
-            const DisplayModel::PageBodyCache& r = s->results[i];
-            dm->pageBodies.Append(r);
+        dm->smartHfChecked = true;
+        dm->smartHfTopPt = s->result.headerDy;
+        dm->smartHfBottomPt = s->result.footerDy;
+        dm->trimPages = s->result.pages;
+        for (int i = 0; i < len(dm->trimPages); i++) {
+            const TrimPage& t = dm->trimPages[i];
             PageInfo* pi = dm->GetPageInfo(i + 1);
-            if (pi && pi->contentBox.IsEmpty()) {
-                pi->contentBox = r.contentBox;
+            if (t.hasContent && pi && pi->contentBox.IsEmpty()) {
+                RectF media = dm->PageMediaBox(i + 1);
+                pi->contentBox = RectF{media.x + t.left * media.dx, media.y + t.contentTop * media.dy,
+                                       (t.right - t.left) * media.dx, (t.contentBottom - t.contentTop) * media.dy};
             }
         }
         // bitmaps rendered before the crop was known are of the untrimmed
@@ -1293,7 +438,7 @@ static void SmartMarginScanFinishedUi(SmartMarginScan* s) {
         dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
         dm->SetScrollState(state);
         if (dm->cb) {
-            dm->cb->SmartMarginScanProgress(dm, s->nPages, s->nPages);
+            dm->cb->SmartMarginScanProgress(dm, 1, 1);
             dm->cb->Repaint();
         }
     }
@@ -1301,152 +446,17 @@ static void SmartMarginScanFinishedUi(SmartMarginScan* s) {
     delete s;
 }
 
-static void PostSmartMarginProgress(SmartMarginScan* s, int done, int total) {
+static void PostSmartMarginProgress(SmartMarginScan* s, int done) {
     auto* p = new SmartMarginProgress();
     p->dm = s->dm;
     p->gen = s->gen;
     p->done = done;
-    p->total = total;
+    p->total = s->engine->PageCount();
     uitask::Post(MkFunc0<SmartMarginProgress>(SmartMarginScanProgressUi, p), "SmartMarginScanProgress");
 }
 
-// A scanned page's header and footer, where its text (from OCR, if it has any)
-// did not already give them away.
-static void AddScanBodies(SmartMarginScan* s, const Vec<ScanPage>& pages, const Vec<int>& pageNos) {
-    ScanBands bands;
-    FindScanBands(pages, bands);
-    for (int i = 0; i < len(pages); i++) {
-        ScanBody body;
-        if (!FindScanBody(pages[i], bands, body)) {
-            continue;
-        }
-        RectF media = s->engine->PageMediabox(pageNos[i]);
-        DisplayModel::PageBodyCache& e = s->results[pageNos[i] - 1];
-        if (body.hasHeader && !e.hasHeader) {
-            e.hasHeader = true;
-            e.top = media.y + body.top * media.dy;
-            e.limitTop = media.y + body.headerBottom * media.dy;
-            e.state = 2;
-        }
-        if (body.hasFooter && !e.hasFooter) {
-            e.hasFooter = true;
-            e.bottom = media.y + body.bottom * media.dy;
-            e.limitBottom = media.y + body.footerTop * media.dy;
-            e.state = 2;
-        }
-        // a footer under a footnote that stays; not one the footnote is in
-        float footerTop = media.y + body.footerTop * media.dy;
-        if (body.hasFooter && e.hasFootnote && !e.noteHasFooter && footerTop >= e.noteLimitBottom) {
-            e.noteHasFooter = true;
-            e.noteBottom = media.y + body.bottom * media.dy;
-            e.noteLimitBottom = footerTop;
-        }
-    }
-}
-
 static void SmartMarginScanThread(SmartMarginScan* s) {
-    auto timer = TimeGet();
-    if (LoadSmartMarginCache(s)) {
-        logf("smart margins: %d pages from the cache in %.0f ms\n", s->nPages, TimeSinceInMs(timer));
-        PostSmartMarginProgress(s, s->nPages, s->nPages);
-        uitask::Post(MkFunc0<SmartMarginScan>(SmartMarginScanFinishedUi, s), "SmartMarginScanFinished");
-        return;
-    }
-    if (s->detectRunningBands) {
-        DetectRunningHeaderFooterIn(s->engine, &s->hfTopPt, &s->hfBottomPt);
-    }
-    constexpr int kProgressEvery = 20;
-    int total = 2 * s->nPages; // the text of every page, then every page's body
-    // Every page's text lines first: the repeated header / footer lines can
-    // only be told once all of them are known.
-    Vec<TextLine> allLines;
-    Vec<int> starts;
-    for (int pageNo = 1; pageNo <= s->nPages; pageNo++) {
-        starts.Append(len(allLines));
-        Vec<TextLine> lines;
-        CollectTextLines(s->engine, pageNo, lines);
-        for (const TextLine& l : lines) {
-            allLines.Append(l);
-        }
-        if (pageNo % kProgressEvery == 0) {
-            PostSmartMarginProgress(s, pageNo, total);
-        }
-    }
-    starts.Append(len(allLines));
-    Vec<RepeatedLine> repeatedTop;
-    Vec<RepeatedLine> repeatedBottom;
-    if (s->detectRunningBands) {
-        FindRepeatedEdgeLines(allLines, starts, false, repeatedTop);
-        FindRepeatedEdgeLines(allLines, starts, true, repeatedBottom);
-    }
-    // scanned pages, whose headers and footers are found by how they look
-    Vec<ScanPage> scanPages;
-    Vec<int> scanPageNos;
-    for (int pageNo = 1; pageNo <= s->nPages; pageNo++) {
-        Vec<TextLine> lines;
-        for (int i = starts[pageNo - 1]; i < starts[pageNo]; i++) {
-            lines.Append(allLines[i]);
-        }
-        DisplayModel::PageBody body;
-        DisplayModel::PageBodyCache entry;
-        entry.contentBox = s->engine->PageContentBox(pageNo);
-        // A page whose content fills it (a scan: one image, edge to edge) has
-        // told us nothing. Read its pixels instead.
-        RectF media = s->engine->PageMediabox(pageNo);
-        bool fullBleed = !media.IsEmpty() && entry.contentBox.dy >= media.dy * 0.97f;
-        if (fullBleed) {
-            Vec<u8> lum;
-            int dx = 0;
-            int dy = 0;
-            RectF ink;
-            if (RenderPageBrightness(s->engine, pageNo, media, lum, &dx, &dy)) {
-                if (ComputeInkBox(lum, dx, dy, media, &ink) && ink.dy < media.dy * 0.97f) {
-                    entry.contentBox = ink;
-                }
-                ScanPage look;
-                if (s->detectRunningBands && AnalyzeScanPage(lum, dx, dy, look)) {
-                    scanPages.Append(look);
-                    scanPageNos.Append(pageNo);
-                }
-            }
-        }
-        if (ComputePageBody(s->engine, pageNo, lines, s->hfTopPt, s->hfBottomPt, repeatedTop, repeatedBottom, allLines,
-                            starts, false, &body)) {
-            entry.state = 2;
-            entry.hasHeader = body.hasHeader;
-            entry.hasFooter = body.hasFooter;
-            entry.top = body.top;
-            entry.bottom = body.bottom;
-            entry.limitTop = body.limitTop;
-            entry.limitBottom = body.limitBottom;
-            DisplayModel::PageBody noted;
-            entry.hasFootnote = body.hasFootnote;
-            if (body.hasFootnote && ComputePageBody(s->engine, pageNo, lines, s->hfTopPt, s->hfBottomPt, repeatedTop,
-                                                    repeatedBottom, allLines, starts, true, &noted)) {
-                entry.noteHasFooter = noted.hasFooter;
-                entry.noteBottom = noted.bottom;
-                entry.noteLimitBottom = noted.limitBottom;
-            }
-        } else {
-            entry.state = 1;
-        }
-        s->results.Append(entry);
-        if (pageNo % kProgressEvery == 0) {
-            PostSmartMarginProgress(s, s->nPages + pageNo, total);
-        }
-    }
-    AddScanBodies(s, scanPages, scanPageNos);
-    int nHeaders = 0;
-    int nFooters = 0;
-    int nFootnotes = 0;
-    for (const DisplayModel::PageBodyCache& e : s->results) {
-        nHeaders += e.hasHeader ? 1 : 0;
-        nFooters += e.hasFooter ? 1 : 0;
-        nFootnotes += e.hasFootnote ? 1 : 0;
-    }
-    logf("smart margins: scanned %d pages in %.0f ms, %d with a header, %d with a footer, %d with a footnote\n",
-         s->nPages, TimeSinceInMs(timer), nHeaders, nFooters, nFootnotes);
-    SaveSmartMarginCache(s);
+    ScanDocumentMargins(s->engine, MkFunc1<SmartMarginScan, int>(PostSmartMarginProgress, s), s->result);
     uitask::Post(MkFunc0<SmartMarginScan>(SmartMarginScanFinishedUi, s), "SmartMarginScanFinished");
 }
 
@@ -1460,8 +470,6 @@ void DisplayModel::StartSmartMarginScan() const {
     s->gen = smartScanGen;
     s->engine = engine;
     engine->AddRef();
-    s->detectRunningBands = gGlobalPrefs->smartHeaderFooter;
-    s->nPages = PageCount();
     RunAsync(MkFunc0<SmartMarginScan>(SmartMarginScanThread, s), "SmartMarginScan");
 }
 
@@ -1470,38 +478,11 @@ void DisplayModel::InvalidateSmartMargins(bool rescan) {
         smartScanGen++;
         smartScanRunning = false;
         smartHfChecked = false;
-        pageBodies.Reset();
+        trimPages.Reset();
     }
     // tiles rendered for the old crop don't fit the new page slots: the page
     // came out scaled and clipped until a zoom change re-rendered it
     gRenderCache->FreeForDisplayModel(this);
-}
-
-// From the scan's cache; a page not scanned yet reads as "no band" and kicks
-// the scan off.
-bool DisplayModel::PageBodyBand(int pageNo, PageBody* out) const {
-    *out = PageBody();
-    if (pageNo < 1 || pageNo > len(pageBodies)) {
-        StartSmartMarginScan();
-        return false;
-    }
-    const PageBodyCache& c = pageBodies[pageNo - 1];
-    if (c.state != 2) {
-        return false;
-    }
-    out->top = c.top;
-    out->bottom = c.bottom;
-    out->hasHeader = c.hasHeader;
-    out->hasFooter = c.hasFooter;
-    out->limitTop = c.limitTop;
-    out->limitBottom = c.limitBottom;
-    out->hasFootnote = c.hasFootnote;
-    if (c.hasFootnote && !gGlobalPrefs->hideFootnotes) {
-        out->hasFooter = c.noteHasFooter;
-        out->bottom = c.noteBottom;
-        out->limitBottom = c.noteLimitBottom;
-    }
-    return true;
 }
 
 // The manual trim is deliberately independent of "smart margins": a scanned
@@ -1573,60 +554,22 @@ RectF DisplayModel::PageTrimmedBox(int pageNo, RectF media) const {
     if (!gGlobalPrefs->smartMargins) {
         return ApplyManualTrim(media, media);
     }
-    PageInfo* pageInfo = GetPageInfo(pageNo);
-    if (!pageInfo) {
+    // Until the background scan lands the page is shown untrimmed: reading every
+    // page of a long book inside one layout froze the window.
+    if (pageNo < 1 || pageNo > len(trimPages)) {
+        StartSmartMarginScan();
         return ApplyManualTrim(media, media);
-    }
-    // The content box comes from the background scan along with the text
-    // bands (asking the engine here, for every page of a long book inside one
-    // layout, is what froze the window for many seconds). Until it lands the
-    // page is shown untrimmed; PageBodyBand starts the scan.
-    PageBody body;
-    bool hasBand = PageBodyBand(pageNo, &body);
-    RectF content = pageInfo->contentBox;
-    if (content.IsEmpty()) {
-        return ApplyManualTrim(media, media); // not scanned yet, a blank page, or the engine can't tell
     }
     // Trim vertically only. The width is what the zoom is computed from, so
     // touching it would change how large the text renders - the user asked for
     // less scrolling, not a different zoom.
-    float top = std::max(media.y, content.y - kSmartMarginPadPt);
-    float bottom = std::min(media.y + media.dy, content.y + content.dy + kSmartMarginPadPt);
-    // The page's own lone edge lines (a source URL, a page number) are part of
-    // plain smart margins; "smart header & footer" adds the document-wide
-    // running bands on top. Both come from the background scan's cache.
-    if (hasBand) {
-        // only crop the side this page actually has a header/footer on:
-        // a page without one may open with a plate or an ornament, and
-        // there is no text line to tell us it is there
-        // the padding stops short of the header / footer it trimmed off
-        if (body.hasHeader) {
-            top = std::max(top, body.top - kSmartMarginPadPt);
-            top = std::max(top, std::min(body.limitTop, body.top));
-        }
-        if (body.hasFooter) {
-            bottom = std::min(bottom, body.bottom + kSmartMarginPadPt);
-            bottom = std::min(bottom, std::max(body.limitBottom, body.bottom));
-        }
-    }
-    // The outer edges of the document are left where they are: the top of the
-    // first page and the bottom of the last. A document opens on its title and
-    // ends part-way down a page, and cropping those two edges to the text blows
-    // what little is there up to the height of a whole page. A single page is
-    // both the first and the last, so it keeps both. The manual trim, asked for
-    // by hand, still applies below.
-    if (pageNo <= 1) {
-        top = media.y;
-    }
-    if (pageNo >= PageCount()) {
-        bottom = media.y + media.dy;
-    }
-    if (bottom <= top) {
-        return ApplyManualTrim(media, media);
-    }
+    float top;
+    float bottom;
+    GetTrim(trimPages[pageNo - 1], pageNo - 1, PageCount(), media.dy, gGlobalPrefs->smartHeaderFooter,
+            gGlobalPrefs->hideFootnotes, &top, &bottom);
     RectF box = media;
-    box.y = top;
-    box.dy = bottom - top;
+    box.y = media.y + top * media.dy;
+    box.dy = (bottom - top) * media.dy;
     return ApplyManualTrim(box, media);
 }
 

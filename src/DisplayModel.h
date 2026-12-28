@@ -4,6 +4,8 @@
 // define the following if you want shadows drawn around the pages
 // #define DRAW_PAGE_SHADOWS
 
+#include "PageTrim.h"
+
 constexpr int kInvalidPageNo = -1;
 
 struct Annotation;
@@ -195,53 +197,14 @@ struct DisplayModel : DocController {
     RectF ApplyManualTrim(RectF box, RectF media) const;
     // Running header/footer bands, in points measured down from the top of the
     // media box and up from its bottom. Detected once per document from a
-    // sample of pages; 0 means "none found". smartHfChecked means only "the
-    // bands were looked for" - a margin scan with header detection off leaves
-    // it false. See DetectRunningHeaderFooter.
+    // sample of pages; 0 means "none found". See DetectRunningHeaderFooter.
     mutable bool smartHfChecked = false;
     mutable float smartHfTopPt = 0.0f;
     mutable float smartHfBottomPt = 0.0f;
     void DetectRunningHeaderFooter() const;
-    // where one page's real text sits, and whether that page actually carries
-    // the running header/footer the document was found to have
-    struct PageBody {
-        float top = 0.0f;
-        float bottom = 0.0f;
-        bool hasHeader = false;
-        bool hasFooter = false;
-        // where the header / footer (with a rule that goes with it) ends: the
-        // blank padding kept around the body must not reach back into it
-        float limitTop = 0.0f;
-        float limitBottom = 0.0f;
-        // what was taken for a footer is, or has in it, a footnote
-        bool hasFootnote = false;
-    };
-    bool PageBodyBand(int pageNo, PageBody* out) const;
-    // Per-page bands are found by extracting each page's text, which is far
-    // too slow to do for every page inside a layout. A background scan
-    // (StartSmartMarginScan) fills this in; until a page's entry is in, it is
-    // trimmed to its content box only, and the layout is redone once when the
-    // scan lands.
-    struct PageBodyCache {
-        u8 state = 0; // 0 pending, 1 no band (leave the page alone), 2 band
-        bool hasHeader = false;
-        bool hasFooter = false;
-        float top = 0.0f;
-        float bottom = 0.0f;
-        float limitTop = 0.0f;
-        float limitBottom = 0.0f;
-        // the engine's content box, which is as slow to get as the text and
-        // so comes from the same scan (PageInfo::contentBox is set from it)
-        RectF contentBox{};
-        // With hasFootnote, the same for when footnotes are to stay visible:
-        // whether a footer is left under the footnote, and where the body, now
-        // with the footnote, ends. Both are kept so the switch needs no scan.
-        bool hasFootnote = false;
-        bool noteHasFooter = false;
-        float noteBottom = 0.0f;
-        float noteLimitBottom = 0.0f;
-    };
-    mutable Vec<PageBodyCache> pageBodies;
+    // What the background scan (StartSmartMarginScan) found on every page; empty
+    // until it lands. The layout is then redone once.
+    mutable Vec<TrimPage> trimPages;
     mutable int smartScanGen = 0;
     mutable bool smartScanRunning = false;
     void StartSmartMarginScan() const;
@@ -399,8 +362,3 @@ struct DisplayModel : DocController {
 };
 
 extern bool gPredictiveRender;
-
-// The smart-margin scan's result is remembered on disk, keyed by the document's
-// path, size and timestamp, so a long book is read once rather than on every
-// open. Drops that entry, for the ⋯ menu's "Rescan margins".
-void ForgetSmartMarginCache(Str docPath);

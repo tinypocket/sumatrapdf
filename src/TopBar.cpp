@@ -23,6 +23,7 @@
 #include "base/GuessFileType.h"
 #include "EngineAll.h"
 #include "DisplayModel.h"
+#include "MarginScan.h"
 #include "FileHistory.h"
 #include "FileThumbnails.h"
 #include "SumatraPDF.h"
@@ -2890,9 +2891,8 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
             continue;
         }
         ScrollState state = dm->GetScrollState();
-        // the bands depend on the header/footer pref; the layout restarts
-        // the scan. It finds footnotes whether or not they are to be hidden.
-        dm->InvalidateSmartMargins(cmd != kOverflowHideFootnotes);
+        // the scan finds everything, whatever is to be hidden
+        dm->InvalidateSmartMargins(false);
         dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
         dm->SetScrollState(state);
         w->RedrawAll(true);

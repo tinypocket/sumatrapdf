@@ -264,6 +264,9 @@
     <ClInclude Include="..\src\MainWindow.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\MarginScan.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\MarkdownModel.h">
       <Filter>src</Filter>
     </ClInclude>
@@ -283,6 +286,9 @@
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\OverlayScrollbar.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\PageTrim.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\PalmDbReader.h">
@@ -310,6 +316,9 @@
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\PdfTools.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\PdfiumPages.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\PngOptimizer.h">
@@ -355,9 +364,6 @@
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\RenderCache.h">
-      <Filter>src</Filter>
-    </ClInclude>
-    <ClInclude Include="..\src\ScanMargins.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Scratch.h">
@@ -794,6 +800,9 @@
     <ClCompile Include="..\src\MainWindow.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\MarginScan.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\MarkdownModel.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -816,6 +825,9 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\OverlayScrollbar.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\PageTrim.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\PalmDbReader.cpp">
@@ -875,6 +887,9 @@
     <ClCompile Include="..\src\PdfTools.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\PdfiumPages.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\PngOptimizer.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -930,9 +945,6 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\RenderCache.cpp">
-      <Filter>src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\src\ScanMargins.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Scratch.cpp">

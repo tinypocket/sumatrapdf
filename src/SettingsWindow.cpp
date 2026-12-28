@@ -109,14 +109,14 @@ void SaveAndRefresh() {
 
 // every page's laid-out size changes (smart margins and the like): relayout
 // and put each view back where it was, as the top bar's toggles do
-void RelayoutAllDocuments(bool rescan = true) {
+void RelayoutAllDocuments() {
     for (MainWindow* w : gWindows) {
         DisplayModel* dm = w->AsFixed();
         if (!dm) {
             continue;
         }
         ScrollState state = dm->GetScrollState();
-        dm->InvalidateSmartMargins(rescan);
+        dm->InvalidateSmartMargins(false);
         dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
         dm->SetScrollState(state);
         w->RedrawAll(true);
@@ -374,7 +374,7 @@ const SettingRow kReadingRows[] = {
             [](bool on) {
                 gGlobalPrefs->hideFootnotes = on;
                 SaveSettings();
-                RelayoutAllDocuments(false);
+                RelayoutAllDocuments();
             },
         .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
     },

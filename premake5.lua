@@ -307,6 +307,26 @@ function setup_base_pch()
   filter {}
 end
 
+-- PDFium reads the pages for smart margins (src/MarginScan.cpp); a resource of
+-- the exe, loaded by its full path once unpacked
+function uses_pdfium()
+  includedirs { "ext/pdfium/include" }
+  filter { "files:src/PageTrim.cpp or files:src/PdfiumPages.cpp" }
+    enablepch "Off" -- the Android reader has the same files
+  filter { "platforms:x86", "files:src/PdfiumPages.cpp" }
+    flags { "ExcludeFromBuild" }
+  filter "platforms:x64 or x64_asan"
+    libdirs { "ext/pdfium/x64" }
+    resdefines { "PDFIUM_X64" }
+  filter "platforms:arm64"
+    libdirs { "ext/pdfium/arm64" }
+    resdefines { "PDFIUM_ARM64" }
+  filter "platforms:not x86"
+    links { "pdfium" }
+    linkoptions { "/DELAYLOAD:pdfium.dll" }
+  filter {}
+end
+
 function static_linker_intermediates()
   mapfile "Off"
   for_each_out_config(function(platform, config, outDir)
@@ -1066,6 +1086,9 @@ workspace "SumatraPDF"
     defines { "SUMATRA_TEST_UTIL=1" }
     includedirs { "src" }
     test_util_files()
+    filter "files:src/PageTrim.cpp"
+      enablepch "Off"
+    filter {}
     setup_base_pch()
     links { "gdiplus", "comctl32", "shlwapi", "Version", "wininet", "shcore", "wintrust", "crypt32" }
 
@@ -1321,6 +1344,7 @@ workspace "SumatraPDF"
     uia_files()
     engines_files()
     sumatrapdf_files()
+    uses_pdfium()
 
     setup_base_pch()
 
@@ -1425,6 +1449,7 @@ workspace "SumatraPDF"
     uia_files()
     engines_files()
     sumatrapdf_files()
+    uses_pdfium()
     filter "configurations:Debug or DebugFull"
       files { "src/AppUnitTests.cpp" }
     filter {}
