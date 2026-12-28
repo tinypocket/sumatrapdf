@@ -2829,6 +2829,8 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
     AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
     uint phoneFlags = MF_STRING | (gGlobalPrefs->phoneLayout ? MF_CHECKED : MF_UNCHECKED);
     AppendMenuW(popup, phoneFlags, kOverflowPhoneLayout, L"Phone layout");
+    AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(popup, MF_STRING, CmdOptions, L"Settings…");
     MarkMenuOwnerDraw(popup);
 
     Point pt = HwndClientToScreen(hwnd, Point{anchor.x, anchor.y + anchor.dy});
@@ -2866,7 +2868,7 @@ void TopBarWnd::ShowOverflowMenu(const Rect& anchor) {
         return;
     }
     if (cmd == CmdRotateRight || cmd == CmdToggleDrawMode || cmd == CmdToggleEditContent || cmd == CmdInvertColors ||
-        cmd == CmdToggleLightDarkTheme) {
+        cmd == CmdToggleLightDarkTheme || cmd == CmdOptions) {
         HwndSendCommand(win->hwndFrame, cmd);
         HwndInvalidate(hwnd, false);
         return;
