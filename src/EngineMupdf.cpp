@@ -4288,6 +4288,7 @@ static fz_display_list* GetOrBuildPageDisplayList(FzPageInfo* pi, fz_context* ct
 struct InkBboxDevice {
     fz_device super;
     fz_device* inner;
+    fz_rect region; // text wholly outside it is left out
 };
 
 static bool IsBlankFill(fz_context* ctx, fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
@@ -4308,6 +4309,7 @@ static bool IsBlankFill(fz_context* ctx, fz_colorspace* cs, const float* color, 
 }
 
 #define INK_INNER(dev) (((InkBboxDevice*)(dev))->inner)
+#define INK_REGION(dev) (((InkBboxDevice*)(dev))->region)
 
 static void ink_fill_path(fz_context* ctx, fz_device* dev, const fz_path* path, int even_odd, fz_matrix ctm,
                           fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
@@ -4319,26 +4321,73 @@ static void ink_stroke_path(fz_context* ctx, fz_device* dev, const fz_path* path
                             fz_matrix ctm, fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
     fz_stroke_path(ctx, INK_INNER(dev), path, stroke, ctm, cs, color, alpha, cp);
 }
-// Text of nothing but spaces draws nothing, but its box is a point (or a line)
-// on the baseline, which held the page's content box open that far. Judged by
+// The box of the text's visible glyphs. A space draws nothing, but its box is a
+// point on the baseline, and one text object can hold blank lines as well as
+// words: counting those kept the page's content box open that far. Judged by
 // the shape, not the character: music fonts have real signs on odd codes.
-static bool IsBlankText(fz_context* ctx, const fz_text* text, fz_matrix ctm) {
-    return fz_is_empty_rect(fz_bound_text(ctx, text, nullptr, ctm));
+// Glyphs outside the region are left out one by one, as a text object can also
+// hold a sign in the body together with the footer.
+static fz_rect BoundVisibleText(fz_context* ctx, const fz_text* text, const fz_stroke_state* stroke, fz_matrix ctm,
+                                fz_rect region) {
+    constexpr float kBlank = 0.01f; // of a point; mupdf gives an empty glyph a tiny box
+    fz_rect res = fz_empty_rect;
+    for (fz_text_span* span = text->head; span; span = span->next) {
+        fz_matrix tm = span->trm;
+        for (int i = 0; i < span->len; i++) {
+            const fz_text_item& item = span->items[i];
+            if (item.gid < 0) {
+                continue;
+            }
+            tm.e = item.x;
+            tm.f = item.y;
+            fz_rect r = fz_bound_glyph(ctx, span->font, item.gid, fz_concat(tm, ctm));
+            bool isBlank = r.x1 - r.x0 <= kBlank && r.y1 - r.y0 <= kBlank;
+            if (!isBlank && fz_is_valid_rect(fz_intersect_rect(r, region))) {
+                res = fz_union_rect(res, r);
+            }
+        }
+    }
+    if (fz_is_empty_rect(res)) {
+        return fz_empty_rect;
+    }
+    if (stroke) {
+        res = fz_adjust_rect_for_stroke(ctx, res, stroke, ctm);
+    }
+    // Slack for the imprecise placing of cached glyphs. fz_bound_text() adds a
+    // whole point, which let a footer reach into the body right above it.
+    return fz_expand_rect(res, 0.25f);
+}
+
+// hands the box to the inner device as a filled rectangle, so clips apply
+static void AddTextBox(fz_context* ctx, fz_device* dev, fz_rect r, fz_colorspace* cs, const float* color, float alpha,
+                       fz_color_params cp) {
+    if (fz_is_empty_rect(r)) {
+        return;
+    }
+    fz_path* path = fz_new_path(ctx);
+    fz_try(ctx) {
+        fz_moveto(ctx, path, r.x0, r.y0);
+        fz_lineto(ctx, path, r.x1, r.y0);
+        fz_lineto(ctx, path, r.x1, r.y1);
+        fz_lineto(ctx, path, r.x0, r.y1);
+        fz_closepath(ctx, path);
+        fz_fill_path(ctx, INK_INNER(dev), path, 0, fz_identity, cs, color, alpha, cp);
+    }
+    fz_always(ctx) {
+        fz_drop_path(ctx, path);
+    }
+    fz_catch(ctx) {
+        fz_rethrow(ctx);
+    }
 }
 
 static void ink_fill_text(fz_context* ctx, fz_device* dev, const fz_text* text, fz_matrix ctm, fz_colorspace* cs,
                           const float* color, float alpha, fz_color_params cp) {
-    if (IsBlankText(ctx, text, ctm)) {
-        return;
-    }
-    fz_fill_text(ctx, INK_INNER(dev), text, ctm, cs, color, alpha, cp);
+    AddTextBox(ctx, dev, BoundVisibleText(ctx, text, nullptr, ctm, INK_REGION(dev)), cs, color, alpha, cp);
 }
 static void ink_stroke_text(fz_context* ctx, fz_device* dev, const fz_text* text, const fz_stroke_state* stroke,
                             fz_matrix ctm, fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
-    if (IsBlankText(ctx, text, ctm)) {
-        return;
-    }
-    fz_stroke_text(ctx, INK_INNER(dev), text, stroke, ctm, cs, color, alpha, cp);
+    AddTextBox(ctx, dev, BoundVisibleText(ctx, text, stroke, ctm, INK_REGION(dev)), cs, color, alpha, cp);
 }
 static void ink_fill_shade(fz_context* ctx, fz_device* dev, fz_shade* shade, fz_matrix ctm, float alpha,
                            fz_color_params cp) {
@@ -4402,7 +4451,7 @@ static void ink_drop(fz_context* ctx, fz_device* dev) {
 }
 
 // a bbox device (into *result) that leaves white fills out
-static fz_device* NewInkBboxDevice(fz_context* ctx, fz_rect* result) {
+static fz_device* NewInkBboxDevice(fz_context* ctx, fz_rect* result, fz_rect region) {
     fz_device* inner = fz_new_bbox_device(ctx, result);
     InkBboxDevice* d = nullptr;
     fz_try(ctx) {
@@ -4413,6 +4462,7 @@ static fz_device* NewInkBboxDevice(fz_context* ctx, fz_rect* result) {
         fz_rethrow(ctx);
     }
     d->inner = inner;
+    d->region = region;
     d->super.close_device = ink_close;
     d->super.drop_device = ink_drop;
     d->super.fill_path = ink_fill_path;
@@ -4481,7 +4531,7 @@ static RectF PageContentBoxIn(EngineMupdf* e, int pageNo, const RectF* region) {
     fz_device* dev = nullptr;
     fz_var(dev);
     fz_try(ctx) {
-        dev = NewInkBboxDevice(ctx, &rect);
+        dev = NewInkBboxDevice(ctx, &rect, scissor);
         fz_run_display_list(ctx, keptList, dev, fz_identity, scissor, &fzcookie);
         fz_close_device(ctx, dev);
     }

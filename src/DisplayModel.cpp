@@ -818,7 +818,9 @@ static bool ComputePageBody(EngineBase* engine, int pageNo, const Vec<TextLine>&
     // joins; it only counts if no text line falls in it, so a small first line
     // of text is never taken for a rule.
     constexpr float kRuleDy = 8.0f;
-    constexpr float kRuleGap = 2.0f;
+    // enough to tell that nothing crosses the strip's end; a handwritten note
+    // can start right under it
+    constexpr float kRuleGap = 0.5f;
     if (out->hasHeader) {
         float ruleBottom = body.y + kRuleDy;
         float bodyBottom = body.y + body.dy;
@@ -961,8 +963,8 @@ constexpr u32 kSmartCacheMagic = 0x314d5343; // "CSM1"
 // 2: overlapping text lines are joined and stray spaces ignored, which finds
 // footers version 1 missed
 // 3: headers and footers of scanned pages are found by their look
-// 4: blank text no longer counts as content
-constexpr u32 kSmartCacheVersion = 4;
+// 5: blank text no longer counts as content
+constexpr u32 kSmartCacheVersion = 5;
 
 struct SmartMarginCacheHeader {
     u32 magic;
