@@ -286,6 +286,38 @@ async function customFolder(): Promise<void> {
   checkDataMoved(c);
 }
 
+// installed for everybody: Program Files (38), HKLM, the shared desktop (25)
+// and start menu (23), with each user's data in their own folder
+async function allUsers(): Promise<void> {
+  const c = makeCase("allusers", "38\\SumatraPDF+");
+  const user = `HKCU\\${c.key}\\user`;
+  const machine = `HKCU\\${c.key}\\machine`;
+  const env = "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
+  reg("delete", `${user}\\${kUninst}`, "/f");
+  reg("add", `${machine}\\${kUninst}`, "/v", "InstallLocation", "/d", c.oldInstall, "/f");
+  reg("add", `${machine}\\${env}`, "/v", "Path", "/t", "REG_EXPAND_SZ", "/d", `C:\\other;${c.oldInstall}`, "/f");
+  for (const dir of ["25", "23"]) {
+    mkdirSync(join(c.root, dir), { recursive: true });
+    writeFileSync(join(c.root, dir, "SumatraPDF+.lnk"), "old shortcut");
+  }
+  await installSilently(c);
+  const dir = join(c.root, "38", "NektarPDF");
+  check(c, existsSync(join(dir, "NektarPDF.exe")), "not installed next to the old one");
+  check(c, !existsSync(c.oldInstall), "the old program folder is still there");
+  check(c, reg("query", `${machine}\\${kUninst}`).includes(dir), "not registered for all users");
+  check(c, !reg("query", `${user}\\${kUninst}`).includes("InstallLocation"), "registered a second time for this user");
+  const path = reg("query", `${machine}\\${env}`, "/v", "Path");
+  check(c, path.includes(dir) && !path.includes(c.oldInstall), `PATH is wrong: ${path}`);
+  for (const d of ["25", "23"]) {
+    check(c, existsSync(join(c.root, d, "NektarPDF.lnk")), `no new shortcut in ${d}`);
+    check(c, !existsSync(join(c.root, d, "SumatraPDF+.lnk")), `the old shortcut is still in ${d}`);
+  }
+  const title = await startApp(c, join(dir, "NektarPDF.exe"));
+  check(c, title.includes("own.pdf"), `the open document didn't come back: "${title}"`);
+  checkDataMoved(c);
+  check(c, !existsSync(c.oldData), "the old data folder is still there");
+}
+
 // settings made under the new name are never replaced by the old ones
 async function newSettingsWin(): Promise<void> {
   const c = makeCase("already");
@@ -300,7 +332,7 @@ async function newSettingsWin(): Promise<void> {
 
 export async function testit(): Promise<void> {
   try {
-    const res = await Promise.allSettled([plainUpdate(), automaticUpdate(), lockedFile(), customFolder(), newSettingsWin()]);
+    const res = await Promise.allSettled([plainUpdate(), automaticUpdate(), lockedFile(), customFolder(), allUsers(), newSettingsWin()]);
     const errors = res.filter((r) => r.status === "rejected").map((r) => (r as PromiseRejectedResult).reason?.message);
     if (errors.length > 0) {
       throw new Error(errors.join("\n"));
