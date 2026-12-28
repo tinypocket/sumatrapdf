@@ -13,8 +13,8 @@
 #endif
 #include "fpdfview.h"
 
-// FPDF_LoadPage, with a paperclip for each attached file that came without a
-// picture of its own: PDFium makes one up for other notes but not for those.
+// FPDF_LoadPage, with a picture for each paperclip, line, polygon, stamp, caret
+// and redaction that came without one: PDFium makes one up only for other notes.
 FPDF_PAGE LoadPdfiumPage(FPDF_DOCUMENT doc, int pageIdx);
 
 // PDFium is not thread safe: the caller must keep every other PDFium call out

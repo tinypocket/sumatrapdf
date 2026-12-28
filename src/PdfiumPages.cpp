@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 struct PagePicture {
     FPDF_PAGEOBJECT obj = nullptr; // the picture most of the page is, if any
@@ -222,37 +224,79 @@ static void DrawPage(FPDF_PAGE page, float dx, float dy, bool isScan, TrimImage&
     FPDFBitmap_Destroy(bmp);
 }
 
-static void DrawPaperclip(FPDF_ANNOTATION annot) {
+static void Add(std::string& s, const char* fmt, ...) {
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    s += buf;
+}
+
+// Draws what PDFium leaves out when it comes without a picture of its own.
+static void DrawMissingPicture(FPDF_ANNOTATION annot) {
     constexpr int kHiddenOrNoView = 2 | 32;
+    FPDF_ANNOTATION_SUBTYPE type = FPDFAnnot_GetSubtype(annot);
+    bool isMissing = type == FPDF_ANNOT_FILEATTACHMENT || type == FPDF_ANNOT_LINE || type == FPDF_ANNOT_POLYGON ||
+                     type == FPDF_ANNOT_POLYLINE || type == FPDF_ANNOT_STAMP || type == FPDF_ANNOT_CARET ||
+                     type == FPDF_ANNOT_REDACT;
     FS_RECTF r;
-    if (FPDFAnnot_GetSubtype(annot) != FPDF_ANNOT_FILEATTACHMENT || FPDFAnnot_HasKey(annot, "AP") ||
-        (FPDFAnnot_GetFlags(annot) & kHiddenOrNoView) || !FPDFAnnot_GetRect(annot, &r)) {
+    if (!isMissing || FPDFAnnot_HasKey(annot, "AP") || (FPDFAnnot_GetFlags(annot) & kHiddenOrNoView) ||
+        !FPDFAnnot_GetRect(annot, &r)) {
         return;
     }
+    float x = std::min(r.left, r.right);
+    float y = std::min(r.top, r.bottom);
     float dx = fabsf(r.right - r.left);
     float dy = fabsf(r.top - r.bottom);
-    if (dx < 1 || dy < 1) {
-        return;
-    }
-    unsigned red = 0;
+    // black, but red for what is to stand out, as in MuPDF
+    unsigned red = type == FPDF_ANNOT_STAMP || type == FPDF_ANNOT_REDACT ? 255 : 0;
     unsigned green = 0;
     unsigned blue = 0;
     unsigned alpha = 0;
-    if (!FPDFAnnot_HasKey(annot, "C") ||
-        !FPDFAnnot_GetColor(annot, FPDFANNOT_COLORTYPE_Color, &red, &green, &blue, &alpha)) {
-        red = green = blue = 0;
+    if (FPDFAnnot_HasKey(annot, "C")) {
+        FPDFAnnot_GetColor(annot, FPDFANNOT_COLORTYPE_Color, &red, &green, &blue, &alpha);
     }
-    // the wire is laid out in a box of 10 by 20
-    float scale = std::min(dx / 10, dy / 20);
-    float x = std::min(r.left, r.right) + (dx - 10 * scale) / 2;
-    float y = std::min(r.top, r.bottom) + (dy - 20 * scale) / 2;
-    char s[512];
-    int n = snprintf(s, sizeof(s),
-                     "q %.3f %.3f %.3f RG %.4f 0 0 %.4f %.3f %.3f cm 1.2 w 1 J 1 j "
-                     "3.5 13 m 3.5 6 l 3.5 4 6.5 4 6.5 6 c 6.5 15.5 l 6.5 19.5 1.2 19.5 1.2 15.5 c "
-                     "1.2 5 l 1.2 -0.4 8.8 -0.4 8.8 5 c 8.8 14 l S Q",
-                     red / 255.f, green / 255.f, blue / 255.f, scale, scale, x, y);
-    std::vector<FPDF_WCHAR> ws(s, s + n);
+    float unused;
+    float width = 1;
+    if (!FPDFAnnot_GetBorder(annot, &unused, &unused, &width) || width <= 0) {
+        width = 1;
+    }
+    std::string s;
+    Add(s, "q %.3f %.3f %.3f RG %.2f w 1 J 1 j ", red / 255.f, green / 255.f, blue / 255.f, width);
+    if (type == FPDF_ANNOT_LINE) {
+        FS_POINTF a;
+        FS_POINTF b;
+        if (!FPDFAnnot_GetLine(annot, &a, &b)) {
+            return;
+        }
+        Add(s, "%.2f %.2f m %.2f %.2f l S Q", a.x, a.y, b.x, b.y);
+    } else if (type == FPDF_ANNOT_POLYGON || type == FPDF_ANNOT_POLYLINE) {
+        std::vector<FS_POINTF> pts(FPDFAnnot_GetVertices(annot, nullptr, 0));
+        if (pts.size() < 2) {
+            return;
+        }
+        FPDFAnnot_GetVertices(annot, pts.data(), (unsigned long)pts.size());
+        for (size_t i = 0; i < pts.size(); i++) {
+            Add(s, "%.2f %.2f %s ", pts[i].x, pts[i].y, i == 0 ? "m" : "l");
+        }
+        s += type == FPDF_ANNOT_POLYGON ? "s Q" : "S Q";
+    } else if (dx < 1 || dy < 1) {
+        return;
+    } else if (type == FPDF_ANNOT_FILEATTACHMENT) {
+        // a paperclip, its wire laid out in a box of 10 by 20
+        float scale = std::min(dx / 10, dy / 20);
+        Add(s, "%.4f 0 0 %.4f %.3f %.3f cm 1.2 w ", scale, scale, x + (dx - 10 * scale) / 2, y + (dy - 20 * scale) / 2);
+        s += "3.5 13 m 3.5 6 l 3.5 4 6.5 4 6.5 6 c 6.5 15.5 l 6.5 19.5 1.2 19.5 1.2 15.5 c "
+             "1.2 5 l 1.2 -0.4 8.8 -0.4 8.8 5 c 8.8 14 l S Q";
+    } else if (type == FPDF_ANNOT_CARET) {
+        Add(s, "%.2f %.2f m %.2f %.2f l %.2f %.2f l S Q", x + 1, y + 1, x + dx / 2, y + dy - 1, x + dx - 1, y + 1);
+    } else {
+        // the frame only: a stamp's words would need a font
+        Add(s, "%.2f %.2f %.2f %.2f re S Q", x + width / 2, y + width / 2, std::max(0.f, dx - width),
+            std::max(0.f, dy - width));
+    }
+    std::vector<FPDF_WCHAR> ws(s.begin(), s.end());
     ws.push_back(0);
     // only in memory: the file stays as it is
     FPDFAnnot_SetAP(annot, FPDF_ANNOT_APPEARANCEMODE_NORMAL, ws.data());
@@ -263,7 +307,7 @@ FPDF_PAGE LoadPdfiumPage(FPDF_DOCUMENT doc, int pageIdx) {
     int n = page ? FPDFPage_GetAnnotCount(page) : 0;
     for (int i = 0; i < n; i++) {
         if (FPDF_ANNOTATION annot = FPDFPage_GetAnnot(page, i)) {
-            DrawPaperclip(annot);
+            DrawMissingPicture(annot);
             FPDFPage_CloseAnnot(annot);
         }
     }
