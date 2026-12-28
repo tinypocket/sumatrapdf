@@ -1094,6 +1094,11 @@ SmartHeaderFooter = false
 ; is true (introduced in version 3.8)
 HideFootnotes = true
 
+; if true, documents are read right to left, as manga is: with two pages side by
+; side the first is on the right, and the left arrow goes to the next page
+; (introduced in version 3.8)
+RightToLeft = false
+
 ; if true, a tab's label wraps onto a second line instead of being cut short
 ; with an ellipsis, so more of a long filename is readable. Makes the tab strip
 ; taller (introduced in version 3.8)

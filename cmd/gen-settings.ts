@@ -1467,6 +1467,12 @@ const globalPrefs: Field[] = [
     "if true, a footnote that stands alone at the bottom of a page is cropped like a footer. If false, footnotes stay visible. Has no effect unless SmartMargins is true",
   ).ver("3.8"),
   field(
+    "RightToLeft",
+    Bool,
+    false,
+    "if true, documents are read right to left, as manga is: with two pages side by side the first is on the right, and the left arrow goes to the next page",
+  ).ver("3.8"),
+  field(
     "TwoRowTabs",
     Bool,
     false,

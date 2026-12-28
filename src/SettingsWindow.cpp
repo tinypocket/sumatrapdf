@@ -35,6 +35,7 @@
 #include "FileHistory.h"
 #include "FileThumbnails.h"
 #include "MainWindow.h"
+#include "WindowTab.h"
 #include "Menu.h"
 #include "Commands.h"
 #include "PdfDarkMode.h"
@@ -239,10 +240,11 @@ const DisplayMode kLayoutModes[] = {
     DisplayMode::BookView,          DisplayMode::Continuous, DisplayMode::ContinuousFacing,
     DisplayMode::ContinuousBookView};
 
-const char* const kZoomChoices[] = {"Fit page", "Fit width", "Fit content", "Smart width", "Actual size",
-                                    "50%",      "75%",       "125%",        "150%",        "200%"};
-const float kZoomValues[] = {kZoomFitPage, kZoomFitWidth, kZoomFitContent, kZoomSmartWidth, kZoomActualSize,
-                             50.f,         75.f,          125.f,           150.f,           200.f};
+const char* const kZoomChoices[] = {"Fit width", "Smart width", "Fit page", "Fit content", "Actual size",
+                                    "50%",       "75%",         "125%",     "150%",        "200%"};
+const float kZoomValues[] = {
+    kZoomFitWidth, kZoomSmartWidthMargin, kZoomFitPage, kZoomFitContent, kZoomActualSize, 50.f, 75.f, 125.f, 150.f,
+    200.f};
 
 int GetDefaultLayout() {
     for (int i = 0; i < (int)dimof(kLayoutModes); i++) {
@@ -254,6 +256,9 @@ int GetDefaultLayout() {
 }
 
 int GetDefaultZoom() {
+    if (gGlobalPrefs->defaultZoomFloat == kZoomSmartWidth) {
+        return 1; // smart width too: how tight it is has its own row
+    }
     for (int i = 0; i < (int)dimof(kZoomValues); i++) {
         if (kZoomValues[i] == gGlobalPrefs->defaultZoomFloat) {
             return i;
@@ -262,6 +267,33 @@ int GetDefaultZoom() {
     return -1; // a value set elsewhere (Advanced settings): shown as is
 }
 
+const char* const kSmartWidthChoices[] = {"Normal", "Tight"};
+const char* const kDirectionChoices[] = {"Left to right", "Right to left"};
+
+// every document, open or remembered, as in the Android reader
+void SetRightToLeft(bool on) {
+    gGlobalPrefs->rightToLeft = on;
+    for (FileState* fs : *gFileHistory.states) {
+        fs->displayR2L = on;
+    }
+    SaveSettings();
+    for (MainWindow* w : gWindows) {
+        for (WindowTab* tab : w->Tabs()) {
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm || dm->GetDisplayR2L() == on) {
+                continue;
+            }
+            dm->SetDisplayR2L(on);
+            ScrollState state = dm->GetScrollState();
+            dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
+            dm->SetScrollState(state);
+        }
+        w->RedrawAll(true);
+    }
+}
+
+// The order, names and descriptions of what both have are those of the Android
+// reader's Settings (LibraryScreens.kt, SettingsPage).
 const SettingRow kReadingRows[] = {
     {
         .kind = RowKind::Choice,
@@ -277,7 +309,7 @@ const SettingRow kReadingRows[] = {
     },
     {
         .kind = RowKind::Choice,
-        .title = "Zoom",
+        .title = "Page fit",
         .detail = "How new documents are sized",
         .options = [](StrVec& v) { AddOptions(v, kZoomChoices, dimof(kZoomChoices)); },
         .getChoice = GetDefaultZoom,
@@ -286,6 +318,65 @@ const SettingRow kReadingRows[] = {
                 gGlobalPrefs->defaultZoomFloat = kZoomValues[idx];
                 SaveAndRefresh();
             },
+    },
+    {
+        .kind = RowKind::Choice,
+        .title = "Smart width",
+        .detail = "Tight crops to the text",
+        .options = [](StrVec& v) { AddOptions(v, kSmartWidthChoices, dimof(kSmartWidthChoices)); },
+        .getChoice = []() { return gGlobalPrefs->defaultZoomFloat == kZoomSmartWidth ? 1 : 0; },
+        .setChoice =
+            [](int idx) {
+                gGlobalPrefs->defaultZoomFloat = idx == 1 ? kZoomSmartWidth : kZoomSmartWidthMargin;
+                SaveAndRefresh();
+            },
+        .enabled = []() { return IsSmartWidthZoom(gGlobalPrefs->defaultZoomFloat); },
+    },
+    {
+        .kind = RowKind::Choice,
+        .title = "Reading direction",
+        .detail = "Right to left is for manga",
+        .options = [](StrVec& v) { AddOptions(v, kDirectionChoices, dimof(kDirectionChoices)); },
+        .getChoice = []() { return gGlobalPrefs->rightToLeft ? 1 : 0; },
+        .setChoice = [](int idx) { SetRightToLeft(idx == 1); },
+    },
+    {
+        .kind = RowKind::Toggle,
+        .title = "Smart margins",
+        .detail = "Trim the empty space above and below each page",
+        .getBool = []() { return gGlobalPrefs->smartMargins; },
+        .setBool =
+            [](bool on) {
+                gGlobalPrefs->smartMargins = on;
+                SaveSettings();
+                RelayoutAllDocuments();
+            },
+    },
+    {
+        .kind = RowKind::Toggle,
+        .title = "Smart header & footer",
+        .detail = "Also hide repeated titles, footers and page numbers",
+        .getBool = []() { return gGlobalPrefs->smartHeaderFooter; },
+        .setBool =
+            [](bool on) {
+                gGlobalPrefs->smartHeaderFooter = on;
+                SaveSettings();
+                RelayoutAllDocuments();
+            },
+        .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
+    },
+    {
+        .kind = RowKind::Toggle,
+        .title = "Hide footnotes too",
+        .detail = "Turn off to keep footnotes at the bottom of a page visible",
+        .getBool = []() { return gGlobalPrefs->hideFootnotes; },
+        .setBool =
+            [](bool on) {
+                gGlobalPrefs->hideFootnotes = on;
+                SaveSettings();
+                RelayoutAllDocuments(false);
+            },
+        .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
     },
     {
         .kind = RowKind::Toggle,
@@ -320,44 +411,6 @@ const SettingRow kReadingRows[] = {
                 gGlobalPrefs->smoothScroll = on;
                 SaveAndRefresh();
             },
-    },
-    {
-        .kind = RowKind::Toggle,
-        .title = "Smart margins",
-        .detail = "Trim the empty margins around each page's text",
-        .getBool = []() { return gGlobalPrefs->smartMargins; },
-        .setBool =
-            [](bool on) {
-                gGlobalPrefs->smartMargins = on;
-                SaveSettings();
-                RelayoutAllDocuments();
-            },
-    },
-    {
-        .kind = RowKind::Toggle,
-        .title = "Smart header & footer",
-        .detail = "Also trim running headers, footers and page numbers",
-        .getBool = []() { return gGlobalPrefs->smartHeaderFooter; },
-        .setBool =
-            [](bool on) {
-                gGlobalPrefs->smartHeaderFooter = on;
-                SaveSettings();
-                RelayoutAllDocuments();
-            },
-        .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
-    },
-    {
-        .kind = RowKind::Toggle,
-        .title = "Hide footnotes too",
-        .detail = "Turn off to keep footnotes at the bottom of a page visible",
-        .getBool = []() { return gGlobalPrefs->hideFootnotes; },
-        .setBool =
-            [](bool on) {
-                gGlobalPrefs->hideFootnotes = on;
-                SaveSettings();
-                RelayoutAllDocuments(false);
-            },
-        .enabled = []() { return (bool)gGlobalPrefs->smartMargins; },
     },
     {
         .kind = RowKind::Toggle,

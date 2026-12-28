@@ -2304,7 +2304,10 @@ static void ReplaceDocumentInCurrentTab(LoadArgs* args, DocController* ctrl, Fil
             dm->SetInitialViewSettings(displayMode, ss.page, win->GetViewPortSize(), dpi);
             // TODO: also expose Manga Mode for image folders?
             if (tab->GetEngineType() == kindEngineComicBooks || tab->GetEngineType() == kindEngineImageDir) {
-                dm->SetDisplayR2L(fs ? fs->displayR2L : gGlobalPrefs->comicBookUI.cbxMangaMode);
+                bool r2l = gGlobalPrefs->comicBookUI.cbxMangaMode || gGlobalPrefs->rightToLeft;
+                dm->SetDisplayR2L(fs ? fs->displayR2L : r2l);
+            } else if (gGlobalPrefs->rightToLeft) {
+                dm->SetDisplayR2L(true);
             }
             if (prevCtrl && prevCtrl->AsFixed() && str::Eq(win->ctrl->GetFilePath(), prevCtrl->GetFilePath())) {
                 gRenderCache->KeepForDisplayModel(prevCtrl->AsFixed(), dm);
