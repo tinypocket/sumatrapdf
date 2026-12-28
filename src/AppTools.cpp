@@ -200,7 +200,22 @@ static bool HasProgramFileExt(Str path) {
 //
 // The settings file goes last: that newDir has one means that all is there, so
 // a move that was cut short starts over. An old file is deleted only when its
-// copy reads back the same, and not before the settings are safe.
+// copy reads back the same, and not before the settings are safe. The old
+// settings are never deleted, only renamed: they can't be made again.
+static TempStr ReadMovedSettingsTemp(Str path, Str oldDir, Str newDir) {
+    Str d = file::ReadFile(path);
+    // our own copy: ReplaceTemp() returns its argument when there is nothing to
+    // replace, and that is about to be freed
+    TempStr s = str::DupTemp(d);
+    str::Free(d);
+    if (len(s) == 0) {
+        return {};
+    }
+    // a file the user opened from inside the old folder is remembered with its
+    // path: let that follow along
+    return str::ReplaceTemp(s, str::JoinTemp(oldDir, StrL("\\")), str::JoinTemp(newDir, StrL("\\")));
+}
+
 bool MoveAppData(Str oldDir, Str newDir, bool deleteOld) {
     TempStr settingsName = StrL("SumatraPDF-settings.txt");
     TempStr oldSettings = path::JoinTemp(oldDir, settingsName);
@@ -250,20 +265,17 @@ bool MoveAppData(Str oldDir, Str newDir, bool deleteOld) {
         }
     }
 
-    // a file the user opened from inside the old folder is remembered with its
-    // path: let that follow along
-    Str settings = file::ReadFile(oldSettings);
-    if (len(settings) == 0) {
+    TempStr moved = ReadMovedSettingsTemp(oldSettings, oldDir, newDir);
+    if (len(moved) == 0) {
         log("MoveAppData: couldn't read the old settings\n");
         return false;
     }
-    TempStr moved = str::ReplaceTemp(settings, str::JoinTemp(oldDir, StrL("\\")), str::JoinTemp(newDir, StrL("\\")));
-    str::Free(settings);
     TempStr tmp = str::JoinTemp(newSettings, StrL(".moving"));
     bool ok = file::WriteFile(tmp, moved);
     if (ok) {
+        // compare with the original read once more, not with what we wrote
         Str back = file::ReadFile(tmp);
-        ok = str::Eq(back, moved);
+        ok = len(back) > 0 && str::Eq(back, ReadMovedSettingsTemp(oldSettings, oldDir, newDir));
         str::Free(back);
     }
     ok = ok && MoveFileExW(CWStrTemp(tmp), CWStrTemp(newSettings), MOVEFILE_WRITE_THROUGH);
@@ -280,12 +292,14 @@ bool MoveAppData(Str oldDir, Str newDir, bool deleteOld) {
     for (Str rel : copied) {
         file::Delete(path::JoinTemp(oldDir, rel));
     }
-    file::Delete(oldSettings);
+    TempStr backup = path::JoinTemp(oldDir, StrL("SumatraPDF-settings.before-NektarPDF.txt"));
+    if (!MoveFileExW(CWStrTemp(oldSettings), CWStrTemp(backup), 0)) {
+        LogLastError(); // stays under its old name then
+    }
     // a folder goes only when it is empty; the ones inside others come later
     for (int i = len(dirs) - 1; i >= 0; i--) {
         RemoveDirectoryW(CWStrTemp(path::JoinTemp(oldDir, dirs[i])));
     }
-    RemoveDirectoryW(CWStrTemp(oldDir));
     return true;
 }
 

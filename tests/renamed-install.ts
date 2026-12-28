@@ -16,6 +16,7 @@ const kUninst = String.raw`Software\Microsoft\Windows\CurrentVersion\Uninstall\\
 const kRunKey = `Software\\NektarPDF-test-${process.pid}`;
 
 type Case = {
+  settings: string;
   name: string;
   root: string;
   key: string;
@@ -54,7 +55,7 @@ function makeCase(name: string, installSubdir = ""): Case {
   const oldInstall = installSubdir ? join(root, installSubdir) : oldData;
   const key = `${kRunKey}\\${name}`;
   const env = { ...process.env, NEKTAR_TEST_ROOT: root, NEKTAR_TEST_REGKEY: key } as Record<string, string>;
-  const c: Case = { name, root, key, env, local, oldInstall, oldData, newData: join(local, "NektarPDF") };
+  const c: Case = { name, root, key, env, local, oldInstall, oldData, newData: join(local, "NektarPDF"), settings: "" };
 
   for (const [rel, content] of Object.entries(kDataFiles)) {
     mkdirSync(join(oldData, rel, ".."), { recursive: true });
@@ -101,6 +102,7 @@ function makeCase(name: string, installSubdir = ""): Case {
     "",
   ].join("\r\n");
   writeFileSync(join(oldData, "SumatraPDF-settings.txt"), settings);
+  c.settings = settings;
   mkdirSync(join(oldData, "Saved"), { recursive: true });
   writeFileSync(join(oldData, "Saved", "own.pdf"), makePdf(3, false));
 
@@ -186,6 +188,13 @@ function checkDataMoved(c: Case): void {
   check(c, s.includes(join(c.newData, "Saved", "own.pdf")), "a path inside the old folder wasn't updated");
 }
 
+// the old folder keeps nothing but the original settings, unchanged
+function checkOnlyBackupLeft(c: Case): void {
+  const left = readdirSync(c.oldData);
+  check(c, left.join() === "SumatraPDF-settings.before-NektarPDF.txt", `left in the old folder: ${left}`);
+  check(c, readFileSync(join(c.oldData, left[0]), "utf8") === c.settings, "the backup of the settings isn't the original");
+}
+
 async function plainUpdate(): Promise<void> {
   const c = makeCase("plain");
   await installSilently(c);
@@ -196,7 +205,7 @@ async function plainUpdate(): Promise<void> {
   check(c, title.includes("own.pdf"), `the open document didn't come back: "${title}"`);
   const s = readFileSync(join(c.newData, "SumatraPDF-settings.txt"), "utf8");
   check(c, /PageNo = 2\r?\n/.test(s), "the document lost its page");
-  check(c, !existsSync(c.oldData), `the old folder is still there: ${existsSync(c.oldData) && readdirSync(c.oldData)}`);
+  checkOnlyBackupLeft(c);
 
   // a second start leaves everything as it is
   await startApp(c, join(c.newData, "NektarPDF.exe"));
@@ -238,7 +247,7 @@ async function automaticUpdate(): Promise<void> {
   }
   checkInstalled(c, c.newData);
   checkDataMoved(c);
-  check(c, !existsSync(c.oldData), "the old folder is still there");
+  checkOnlyBackupLeft(c);
 
   // and it can be removed again. A release build goes on in a copy of itself
   // elsewhere; a debug build doesn't, and couldn't delete its own file
@@ -315,7 +324,30 @@ async function allUsers(): Promise<void> {
   const title = await startApp(c, join(dir, "NektarPDF.exe"));
   check(c, title.includes("own.pdf"), `the open document didn't come back: "${title}"`);
   checkDataMoved(c);
-  check(c, !existsSync(c.oldData), "the old data folder is still there");
+  checkOnlyBackupLeft(c);
+}
+
+// The usual case: nothing in the settings points into the old folder, so there
+// is nothing to replace in them. 3.7.69 wrote garbage then and deleted the
+// original, which lost people's settings.
+async function noPathInside(): Promise<void> {
+  const c = makeCase("nopath");
+  const old = join(c.oldData, "SumatraPDF-settings.txt");
+  let text = readFileSync(old, "utf8").replaceAll(`${c.oldData}\\`, "C:\\Users\\somebody\\Books\\");
+  const books: string[] = [];
+  for (let i = 0; i < 500; i++) {
+    books.push("\t[", `\t\tFilePath = C:\\Users\\somebody\\Books\\book ${i}.pdf`, "\t\tOpenCount = 3", "\t]");
+  }
+  text = text.replace("FileStates [\r\n", `FileStates [\r\n${books.join("\r\n")}\r\n`);
+  writeFileSync(old, text);
+  c.settings = text;
+  await installSilently(c);
+  await startApp(c, join(c.newData, "NektarPDF.exe"));
+  const s = readFileSync(join(c.newData, "SumatraPDF-settings.txt"), "utf8");
+  check(c, s.includes("SmartMargins = true") && s.includes("My favorite"), "settings or favorites are lost");
+  const n = new Set(s.match(/book \d+\.pdf/g)).size;
+  check(c, n === 500, `only ${n} of 500 recent files came along`);
+  checkOnlyBackupLeft(c);
 }
 
 // settings made under the new name are never replaced by the old ones
@@ -332,7 +364,7 @@ async function newSettingsWin(): Promise<void> {
 
 export async function testit(): Promise<void> {
   try {
-    const res = await Promise.allSettled([plainUpdate(), automaticUpdate(), lockedFile(), customFolder(), allUsers(), newSettingsWin()]);
+    const res = await Promise.allSettled([plainUpdate(), automaticUpdate(), lockedFile(), customFolder(), allUsers(), noPathInside(), newSettingsWin()]);
     const errors = res.filter((r) => r.status === "rejected").map((r) => (r as PromiseRejectedResult).reason?.message);
     if (errors.length > 0) {
       throw new Error(errors.join("\n"));
