@@ -7,6 +7,7 @@
 
 #include "fpdf_annot.h"
 #include "fpdf_edit.h"
+#include "fpdf_sysfontinfo.h"
 #include "fpdf_text.h"
 
 #include <algorithm>
@@ -15,6 +16,55 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+
+static FPDF_SYSFONTINFO* gSystemFonts = nullptr;
+
+static void* MapFont(FPDF_SYSFONTINFO*, int weight, FPDF_BOOL italic, int charset, int pitch, const char* face,
+                     FPDF_BOOL* exact) {
+    if (charset == FXFONT_ANSI_CHARSET || charset == FXFONT_DEFAULT_CHARSET || charset == FXFONT_SYMBOL_CHARSET) {
+        return nullptr; // PDFium has these itself
+    }
+    return gSystemFonts->MapFont ? gSystemFonts->MapFont(gSystemFonts, weight, italic, charset, pitch, face, exact)
+                                 : nullptr;
+}
+
+static void* GetFont(FPDF_SYSFONTINFO*, const char*) {
+    return nullptr;
+}
+
+static unsigned long GetFontData(FPDF_SYSFONTINFO*, void* font, unsigned int table, unsigned char* buf,
+                                 unsigned long size) {
+    return gSystemFonts->GetFontData(gSystemFonts, font, table, buf, size);
+}
+
+static unsigned long GetFaceName(FPDF_SYSFONTINFO*, void* font, char* buf, unsigned long size) {
+    return gSystemFonts->GetFaceName(gSystemFonts, font, buf, size);
+}
+
+static int GetFontCharset(FPDF_SYSFONTINFO*, void* font) {
+    return gSystemFonts->GetFontCharset(gSystemFonts, font);
+}
+
+static void DeleteFont(FPDF_SYSFONTINFO*, void* font) {
+    gSystemFonts->DeleteFont(gSystemFonts, font);
+}
+
+void InitPdfium() {
+    FPDF_InitLibrary();
+    gSystemFonts = FPDF_GetDefaultSystemFontInfo();
+    if (!gSystemFonts) {
+        return;
+    }
+    static FPDF_SYSFONTINFO fonts; // PDFium keeps the address
+    fonts.version = 1;
+    fonts.MapFont = MapFont;
+    fonts.GetFont = GetFont;
+    fonts.GetFontData = GetFontData;
+    fonts.GetFaceName = GetFaceName;
+    fonts.GetFontCharset = GetFontCharset;
+    fonts.DeleteFont = DeleteFont;
+    FPDF_SetSystemFontInfo(&fonts);
+}
 
 struct PagePicture {
     FPDF_PAGEOBJECT obj = nullptr; // the picture most of the page is, if any

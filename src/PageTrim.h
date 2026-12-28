@@ -47,7 +47,7 @@ struct TrimPage {
 };
 
 // raise it when the rules change, so that remembered scans are redone
-constexpr int kTrimVersion = 1;
+constexpr int kTrimVersion = 2;
 
 // the size (at most) at which a scanned page is looked at
 constexpr int kTrimScanDx = 320;
@@ -71,7 +71,8 @@ struct TrimLine {
 struct InkBand {
     bool found = false;
     bool clear = false; // well apart from the body
-    bool apart = false; // and by more than the body's own lines are
+    bool apart = false; // by more than the body's own lines are
+    float space = 0;    // to the body
     float top = 0;
     float bottom = 0;
     float left = 0;
@@ -112,6 +113,9 @@ class TrimScanner {
     struct Common { // what the document's pages share
         float headerDy = 0;
         float footerDy = 0;
+        // most pages have a line set apart there, whatever it says
+        bool loneTop = false;
+        bool loneBottom = false;
         std::vector<Repeated> repeatedTop;
         std::vector<Repeated> repeatedBottom;
         std::vector<Place> top;
@@ -123,6 +127,7 @@ class TrimScanner {
     int FindFootnote(int page, int firstFooter, float footerTop) const;
     bool IsOnAnotherPage(const TrimLine& line, int page) const;
     std::vector<Place> CommonPlaces(bool atBottom) const;
+    static bool IsAtPlace(const TrimLine& line, bool atBottom, float pageDy, const std::vector<Place>& places);
     void FindBody(int page, const Common& common, bool keepFootnotes, TrimPage& out) const;
     void FindLooks(std::vector<TrimPage>& out) const;
 };

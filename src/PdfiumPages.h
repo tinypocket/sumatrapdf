@@ -13,6 +13,11 @@
 #endif
 #include "fpdfview.h"
 
+// FPDF_InitLibrary, with PDFium's own fonts for Western text whose font isn't in
+// the document: the system's are not the same size on Windows and Android, which
+// moves the edges of the lines.
+void InitPdfium();
+
 // FPDF_LoadPage, with a picture for each paperclip, line, polygon, stamp, caret
 // and redaction that came without one: PDFium makes one up only for other notes.
 FPDF_PAGE LoadPdfiumPage(FPDF_DOCUMENT doc, int pageIdx);

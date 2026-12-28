@@ -84,7 +84,7 @@ static bool LoadPdfium() {
             dir = path::JoinTemp(dir, kPdfiumDir);
             TempStr path = path::JoinTemp(dir, StrL("pdfium.dll"));
             if (UnpackPdfium(dir, path) && LoadLibraryExW(CWStrTemp(path), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
-                FPDF_InitLibrary();
+                InitPdfium();
                 state = 1;
             }
         }

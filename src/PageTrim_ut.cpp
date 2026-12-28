@@ -174,6 +174,31 @@ static void HeadersAtTheSameHeight() {
     }
 }
 
+// an old book, densely printed: the title is close to the body, whose lines run
+// together, and the pages weren't put on the scanner in quite the same way; one
+// has the shadow of the book's fold down its side
+static void HeadersOnUnevenScans() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 9; i++) {
+        TestPage s;
+        int y = 18 + (i * 5) % 11;
+        s.Ink(110 + i * 3, y, 40 + (i * 37) % 80, 7, i * 5);
+        s.Box(150, y + 15, 1, 330); // between two columns
+        for (int line = 0; line < 28; line++) {
+            s.Ink(40, y + 15 + line * 12, 230 - (i * line) % 60, 8, i * 13 + line);
+        }
+        if (i == 4) {
+            s.Box(0, 0, 9, kDy);
+        }
+        pages.push_back(s);
+    }
+    std::vector<TrimPage> res = Scan(pages, true);
+    for (int i = 0; i < 9; i++) {
+        utassert(res[i].hasHeader && !res[i].hasFooter);
+        utassert(i == 4 || Near(res[i].top, (float)(33 + (i * 5) % 11)));
+    }
+}
+
 static void NothingToCrop() {
     // a music staff under a word is not a header with its rule
     std::vector<TestPage> pages;
@@ -245,6 +270,37 @@ static void TextHeaderAndFooter() {
     utassert(top == 0 && bottom == 1);
 }
 
+// notes written by hand between the lines, one row of them beside the page number
+static void HandwritingBesideThePageNumber() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 8; i++) {
+        TestPage s;
+        s.Text(40, 26, "12");
+        s.TextBody(i, 60);
+        if (i == 3) {
+            s.Box(80, 24, 120, 22);
+        }
+        pages.push_back(s);
+    }
+    std::vector<TrimPage> res = Scan(pages, false);
+    utassert(res[2].hasHeader && !res[3].hasHeader);
+}
+
+// a small page number right over a line that every page has
+static void PageNumberOverTheFooter() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 8; i++) {
+        TestPage s;
+        s.TextBody(i);
+        s.Text(150, 376, "- 6 -");
+        s.Text(60, 386, "Translated by the monastery");
+        pages.push_back(s);
+    }
+    for (const TrimPage& p : Scan(pages, false)) {
+        utassert(p.hasFooter && Near(p.bottom, 306));
+    }
+}
+
 static void Footnote() {
     std::vector<TestPage> pages;
     for (int i = 0; i < 8; i++) {
@@ -265,11 +321,39 @@ static void Footnote() {
     utassert(Near(bottom, 384));
 }
 
+// a first line that stands apart on a few pages is a heading or the end of a
+// paragraph, wherever other pages have their body's first line
+static void FirstLineOfTheBody() {
+    std::vector<TestPage> pages;
+    for (int i = 0; i < 12; i++) {
+        TestPage s;
+        if (i % 3 == 0) {
+            s.Text(40, 30, i % 2 ? "the end of a paragraph" : "And a heading here");
+            s.TextBody(i, 60);
+        } else {
+            s.TextBody(i, 30);
+        }
+        pages.push_back(s);
+    }
+    for (const TrimPage& p : Scan(pages, false)) {
+        utassert(!p.hasHeader && !p.hasFooter);
+    }
+    // a page number is one even on a single page
+    pages[1] = TestPage();
+    pages[1].Text(150, 30, "- 12 -");
+    pages[1].TextBody(1, 60);
+    utassert(Scan(pages, false)[1].hasHeader);
+}
+
 void PageTrim_UnitTests() {
     TitleAndPageNumber();
     HeaderWithRule();
     HeadersAtTheSameHeight();
+    HeadersOnUnevenScans();
     NothingToCrop();
+    FirstLineOfTheBody();
     TextHeaderAndFooter();
+    HandwritingBesideThePageNumber();
+    PageNumberOverTheFooter();
     Footnote();
 }

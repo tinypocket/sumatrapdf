@@ -164,7 +164,7 @@ static std::vector<TrimLine> CollectLines(const std::vector<TrimChar>& chars, fl
         }
         if (nLetters >= 2) {
             line.key = hash ? hash : 1;
-        } else if (nLetters == 0 && hasDigit) {
+        } else if (nLetters == 0 && hasDigit && joined[i].chars.size() <= 12) {
             line.key = kPageNumberKey;
         }
         if (i + kMaxNoteLines >= joined.size()) {
@@ -245,9 +245,11 @@ void TrimScanner::RunningBands(float* headerDy, float* footerDy) const {
 }
 
 // The places where a quarter of the pages have a small line set apart: the
-// headers (footers) of a document whose parts are laid out differently.
+// headers (footers) of a document whose parts are laid out differently. Where
+// other pages have just a line of their body, it is the body that starts there.
 std::vector<TrimScanner::Place> TrimScanner::CommonPlaces(bool atBottom) const {
     std::vector<Place> all;
+    std::vector<float> edges; // of the outermost lines that aren't set apart
     int nWithText = 0;
     for (const Page& p : pages) {
         size_t n = p.lines.size();
@@ -259,9 +261,11 @@ std::vector<TrimScanner::Place> TrimScanner::CommonPlaces(bool atBottom) const {
         float gap = atBottom ? l.top - p.lines[n - 2].bottom : p.lines[1].top - l.bottom;
         float edge = atBottom ? p.dy - l.bottom : l.top;
         // less space is enough than for one page on its own
-        if (gap >= std::max(BodyLineGap(p.lines) * 1.4f, 6.0f) && edge < p.dy * 0.14f &&
+        if (gap >= std::max(BodyLineGap(p.lines) * 1.4f, 4.0f) && edge < p.dy * (atBottom ? 0.14f : 0.16f) &&
             l.bottom - l.top <= p.dy * 0.06f) {
             all.push_back({edge, l.bottom - l.top});
+        } else {
+            edges.push_back(edge);
         }
     }
     size_t needed = (size_t)std::max(4, (nWithText + 3) / 4);
@@ -270,6 +274,7 @@ std::vector<TrimScanner::Place> TrimScanner::CommonPlaces(bool atBottom) const {
     }
     // sorted, a place's neighbors are next to it: fast on a long book too
     std::sort(all.begin(), all.end(), [](const Place& a, const Place& b) { return a.edge < b.edge; });
+    std::sort(edges.begin(), edges.end());
     std::vector<Place> res;
     size_t from = 0;
     for (size_t i = 0; i < all.size(); i++) {
@@ -277,15 +282,27 @@ std::vector<TrimScanner::Place> TrimScanner::CommonPlaces(bool atBottom) const {
             from++;
         }
         size_t same = 0;
+        size_t apart = 0; // of any height
         for (size_t k = from; k < all.size() && all[k].edge - all[i].edge <= kSameHeight; k++) {
             same += fabsf(all[k].dy - all[i].dy) <= kSameHeight ? 1 : 0;
+            apart++;
         }
         bool isNew = res.empty() || all[i].edge - res.back().edge > 1.0f || fabsf(all[i].dy - res.back().dy) > 1.0f;
-        if (same >= needed && isNew) {
+        auto lo = std::lower_bound(edges.begin(), edges.end(), all[i].edge - kSameHeight);
+        auto hi = std::upper_bound(edges.begin(), edges.end(), all[i].edge + kSameHeight);
+        if (same >= needed && isNew && apart * 2 > (size_t)(hi - lo)) {
             res.push_back(all[i]);
         }
     }
     return res;
+}
+
+bool TrimScanner::IsAtPlace(const TrimLine& line, bool atBottom, float pageDy, const std::vector<Place>& places) {
+    float edge = atBottom ? pageDy - line.bottom : line.top;
+    float dy = line.bottom - line.top;
+    return std::any_of(places.begin(), places.end(), [&](const Place& k) {
+        return fabsf(k.edge - edge) <= kSameHeight && fabsf(k.dy - dy) <= kSameHeight;
+    });
 }
 
 void TrimScanner::FindRepeated(bool atBottom, std::vector<Repeated>& out) const {
@@ -326,6 +343,7 @@ void TrimScanner::FindRepeated(bool atBottom, std::vector<Repeated>& out) const 
     }
 }
 
+// A line set apart at the edge of the page
 static bool IsLoneEdgeLine(const std::vector<TrimLine>& lines, bool atBottom, float pageDy) {
     size_t n = lines.size();
     if (n < 3) {
@@ -426,6 +444,20 @@ static int RuleEnd(const std::vector<uint8_t>& rows, int y, int step, int maxRow
     return isRule ? end : y;
 }
 
+// If what is drawn at the edge of a line goes on well past it, without reaching
+// the next line. Step is 1 for downwards, -1 for upwards.
+static bool IsInkedAcross(const std::vector<uint8_t>& rows, float pageDy, float edge, float nextLine, int step) {
+    constexpr float kMaxPast = 4.0f; // an accent, or text recognized a bit off
+    float scale = (float)rows.size() / pageDy;
+    int from = (int)(edge * scale);
+    int y = from;
+    while (y >= 0 && y < (int)rows.size() && rows[y]) {
+        y += step;
+    }
+    float end = (float)y / scale;
+    return (float)std::abs(y - from) / scale > kMaxPast && (nextLine - end) * (float)step > 0;
+}
+
 void TrimScanner::FindBody(int page, const Common& common, bool keepFootnotes, TrimPage& out) const {
     const Page& p = pages[page];
     const std::vector<TrimLine>& lines = p.lines;
@@ -461,22 +493,29 @@ void TrimScanner::FindBody(int page, const Common& common, bool keepFootnotes, T
             last--;
         }
     }
-    auto isCommon = [](float edge, float dy, const std::vector<Place>& known) {
-        return std::any_of(known.begin(), known.end(), [&](const Place& k) {
-            return fabsf(k.edge - edge) <= kSameHeight && fabsf(k.dy - dy) <= kSameHeight;
-        });
-    };
-    if (first == 0 && last > first && isCommon(lines[0].top, lines[0].bottom - lines[0].top, common.top)) {
+    if (first == 0 && last > first && IsAtPlace(lines[0], false, p.dy, common.top)) {
         first++;
     }
-    if (last == n - 1 && last > first &&
-        isCommon(p.dy - lines[last].bottom, lines[last].bottom - lines[last].top, common.bottom)) {
+    if (last == n - 1 && last > first && IsAtPlace(lines[last], true, p.dy, common.bottom)) {
         last--;
     }
-    if (first == 0 && last > first && IsLoneEdgeLine(lines, false, p.dy)) {
+    // Where only a few pages have a line set apart, it can be the end of a
+    // paragraph or a heading: there it must be a page number or a note.
+    auto isLone = [&](const TrimLine& l, bool atBottom) {
+        bool isSure = (atBottom ? common.loneBottom : common.loneTop) || l.key == kPageNumberKey ||
+                      (atBottom && l.key != 0 && l.mark == TrimMark::Raised);
+        return isSure && IsLoneEdgeLine(lines, atBottom, p.dy);
+    };
+    if (first == 0 && last > first && isLone(lines[0], false)) {
         first++;
     }
-    if (last == n - 1 && last > first && IsLoneEdgeLine(lines, true, p.dy)) {
+    if (last == n - 1 && last > first && isLone(lines[last], true)) {
+        last--;
+    }
+    // a page number right over the footer
+    if (last < n - 1 && last > first && lines[last].key == kPageNumberKey &&
+        lines[last + 1].top - lines[last].bottom < (lines[last].bottom - lines[last].top) * 0.5f &&
+        p.dy - lines[last].bottom < p.dy * 0.14f) {
         last--;
     }
     bool hasFootnote = false;
@@ -489,6 +528,18 @@ void TrimScanner::FindBody(int page, const Common& common, bool keepFootnotes, T
     }
     bool hasHeader = first > 0;
     bool hasFooter = last < n - 1;
+    // handwriting beside a page number: hiding one would cut through the other
+    if (hasHeader && lines[first - 1].key == kPageNumberKey &&
+        IsInkedAcross(p.inkRows, p.dy, lines[first - 1].bottom, lines[first].top, 1)) {
+        hasHeader = false;
+        first = 0;
+    }
+    if (hasFooter && lines[last + 1].key == kPageNumberKey &&
+        IsInkedAcross(p.inkRows, p.dy, lines[last + 1].top, lines[last].bottom, -1)) {
+        hasFooter = false;
+        hasFootnote = false;
+        last = n - 1;
+    }
 
     float limitTop = 0;
     float limitBottom = p.dy;
@@ -572,7 +623,7 @@ static bool IsRule(const Ink& ink, const InkRun& run) {
 // `runs` go inwards from the page's edge
 static void FindBand(const Ink& ink, const std::vector<InkRun>& runs, bool atTop, int bodyLineDy, int bodyGap,
                      InkBand& out) {
-    if (runs.size() < 2 || bodyLineDy == 0) {
+    if (runs.size() < 2) {
         return;
     }
     auto gap = [atTop](const InkRun& outer, const InkRun& inner) {
@@ -581,8 +632,10 @@ static void FindBand(const Ink& ink, const std::vector<InkRun>& runs, bool atTop
     int dx = ink.dx;
     int dy = ink.dy;
     const InkRun& text = runs[0];
-    // a rule between them sets the header apart more clearly than space does
-    bool ruled = runs.size() > 2 && IsRule(ink, runs[1]) && !IsRule(ink, text) && gap(text, runs[1]) <= dy * 0.025f;
+    // a rule between them sets the header apart more clearly than space does; two
+    // are a music staff
+    bool ruled = runs.size() > 2 && IsRule(ink, runs[1]) && !IsRule(ink, text) && !IsRule(ink, runs[2]) &&
+                 gap(text, runs[1]) <= dy * 0.025f;
     InkRun run = text;
     if (ruled) {
         run.first = std::min(text.first, runs[1].first);
@@ -591,7 +644,11 @@ static void FindBand(const Ink& ink, const std::vector<InkRun>& runs, bool atTop
     int textDy = text.last - text.first + 1;
     int space = ruled ? gap(runs[1], runs[2]) : gap(text, runs[1]);
     bool clear = ruled || space >= dy * 0.035f;
-    if (textDy > dy * 0.04f || textDy > bodyLineDy * 1.35f || space < dy * 0.015f || (!atTop && !clear)) {
+    // in a densely printed body the lines run together: their gaps are smaller
+    // than any between two runs
+    bool apart = ruled || space > std::max(bodyGap * 1.35f, dy * 0.0105f);
+    bool isTall = textDy > dy * 0.04f || (bodyLineDy > 0 && textDy > bodyLineDy * 1.35f);
+    if (isTall || (!clear && !apart && space < dy * 0.015f) || (!atTop && !clear && !apart)) {
         return;
     }
     if (atTop ? run.last > dy * 0.16f : run.first < dy * 0.84f) {
@@ -617,7 +674,8 @@ static void FindBand(const Ink& ink, const std::vector<InkRun>& runs, bool atTop
     }
     out.found = true;
     out.clear = clear;
-    out.apart = clear && (ruled || space > bodyGap * 1.35f);
+    out.apart = apart;
+    out.space = (float)space / dy;
     out.top = (float)run.first / dy;
     out.bottom = (float)(run.last + 1) / dy;
     out.left = (float)left / dx;
@@ -653,6 +711,38 @@ static void RemoveSpecks(std::vector<uint8_t>& mask, int dx, int dy) {
         if (spot.size() <= kMaxSpeck) {
             for (int at : spot) {
                 mask[at] = 0;
+            }
+        }
+    }
+}
+
+// Clears what touches the page's edge: the scanner's dark border, the shadow
+// between two pages, a neighboring page.
+static void RemoveBorders(std::vector<uint8_t>& mask, int dx, int dy) {
+    std::vector<int> spot;
+    auto add = [&](int x, int y) {
+        int at = y * dx + x;
+        if (mask[at]) {
+            mask[at] = 0;
+            spot.push_back(at);
+        }
+    };
+    for (int x = 0; x < dx; x++) {
+        add(x, 0);
+        add(x, dy - 1);
+    }
+    for (int y = 0; y < dy; y++) {
+        add(0, y);
+        add(dx - 1, y);
+    }
+    while (!spot.empty()) {
+        int at = spot.back();
+        spot.pop_back();
+        int x = at % dx;
+        int y = at / dx;
+        for (int yy = std::max(0, y - 1); yy <= std::min(dy - 1, y + 1); yy++) {
+            for (int xx = std::max(0, x - 1); xx <= std::min(dx - 1, x + 1); xx++) {
+                add(xx, yy);
             }
         }
     }
@@ -701,6 +791,11 @@ static bool FindEdgeBands(const TrimImage& image, std::vector<uint8_t>& rows, In
         return false;
     }
     RemoveSpecks(ink.mask, dx, dy);
+    rows.assign(dy, 0);
+    for (int i = 0; i < nPixels; i++) {
+        rows[i / dx] |= ink.mask[i];
+    }
+    RemoveBorders(ink.mask, dx, dy);
     for (int y = 0; y < dy; y++) {
         for (int x = 0; x < dx; x++) {
             if (ink.mask[y * dx + x]) {
@@ -737,12 +832,16 @@ static bool FindEdgeBands(const TrimImage& image, std::vector<uint8_t>& rows, In
     size_t nEdge = std::min((size_t)3, runs.size());
     FindBand(ink, std::vector<InkRun>(runs.begin(), runs.begin() + nEdge), true, bodyLineDy, bodyGap, header);
     FindBand(ink, std::vector<InkRun>(runs.rbegin(), runs.rbegin() + nEdge), false, bodyLineDy, bodyGap, footer);
-    rows = inked;
     return true;
 }
 
 static bool SameRows(const InkBand& a, const InkBand& b) {
     return fabsf(a.top - b.top) <= 0.018f && fabsf(a.bottom - b.bottom) <= 0.018f;
+}
+
+static bool SameSpace(const InkBand& a, const InkBand& b) {
+    return fabsf(a.top - b.top) <= 0.035f && fabsf(a.space - b.space) <= 0.012f &&
+           fabsf((a.bottom - a.top) - (b.bottom - b.top)) <= 0.012f;
 }
 
 static bool SameLook(const InkBand& a, const InkBand& b) {
@@ -792,28 +891,43 @@ void TrimScanner::FindLooks(std::vector<TrimPage>& out) const {
     std::vector<InkBand> heads;
     std::vector<InkBand> apart;
     std::vector<InkBand> foots;
+    std::vector<InkBand> footsApart;
     for (int i = 0; i < nSamples; i++) {
         const Page& p = pages[looked[(size_t)i * looked.size() / nSamples]];
-        if (p.header.found && p.header.clear) {
-            heads.push_back(p.header);
+        if (p.header.found) {
+            if (p.header.clear) {
+                heads.push_back(p.header);
+            }
             if (p.header.apart) {
                 apart.push_back(p.header);
             }
         }
         if (p.footer.found) {
-            foots.push_back(p.footer);
+            if (p.footer.clear) {
+                foots.push_back(p.footer);
+            }
+            if (p.footer.apart) {
+                footsApart.push_back(p.footer);
+            }
         }
     }
     int needed = std::max(3, (int)ceilf(nSamples * 0.35f));
     std::vector<InkBand> headers = KeepCommon(heads, SameLook, needed);
     std::vector<InkBand> footers = KeepCommon(foots, SameLook, needed);
     // most headers' place, whatever they say (chapter names)
-    std::vector<InkBand> places = KeepCommon(apart, SameRows, std::max(4, (nSamples + 1) / 2));
+    int most = std::max(4, (nSamples + 1) / 2);
+    std::vector<InkBand> places = KeepCommon(apart, SameRows, most);
+    // and most lines' distance from the body, on pages that weren't put on the
+    // scanner in quite the same way
+    std::vector<InkBand> spacedTop = KeepCommon(apart, SameSpace, most);
+    std::vector<InkBand> spacedBottom = KeepCommon(footsApart, SameSpace, most);
     for (int i : looked) {
         const Page& p = pages[i];
-        bool hasHeader =
-            (p.header.clear && IsKnown(p.header, SameLook, headers)) || IsKnown(p.header, SameRows, places);
-        bool hasFooter = IsKnown(p.footer, SameLook, footers);
+        bool hasHeader = (p.header.clear && IsKnown(p.header, SameLook, headers)) ||
+                         IsKnown(p.header, SameRows, places) ||
+                         (p.header.apart && IsKnown(p.header, SameSpace, spacedTop));
+        bool hasFooter = (p.footer.clear && IsKnown(p.footer, SameLook, footers)) ||
+                         (p.footer.apart && IsKnown(p.footer, SameSpace, spacedBottom));
         float top;
         float bottom;
         float limitTop = hasHeader ? p.header.bottom : 0;
@@ -976,6 +1090,21 @@ std::vector<TrimPage> TrimScanner::Finish() const {
     FindRepeated(true, common.repeatedBottom);
     common.top = CommonPlaces(false);
     common.bottom = CommonPlaces(true);
+    int nWithText = 0;
+    int nLoneTop = 0;
+    int nLoneBottom = 0;
+    for (const Page& p : pages) {
+        if (p.lines.size() < 3) {
+            continue;
+        }
+        nWithText++;
+        bool top = IsAtPlace(p.lines.front(), false, p.dy, common.top) || IsLoneEdgeLine(p.lines, false, p.dy);
+        bool bottom = IsAtPlace(p.lines.back(), true, p.dy, common.bottom) || IsLoneEdgeLine(p.lines, true, p.dy);
+        nLoneTop += top ? 1 : 0;
+        nLoneBottom += bottom ? 1 : 0;
+    }
+    common.loneTop = nLoneTop >= 4 && nLoneTop * 5 > nWithText * 3;
+    common.loneBottom = nLoneBottom >= 4 && nLoneBottom * 5 > nWithText * 3;
     for (int i = 0; i < PageCount(); i++) {
         TrimPage page = pages[i].found;
         FindBody(i, common, false, page);
