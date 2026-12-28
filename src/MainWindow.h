@@ -504,7 +504,8 @@ struct MainWindow {
     // a press on the dots between two pages: a tap opens that gap, a hold all
     bool marginPressOn = false;
     bool marginPressIsTouch = false;
-    bool marginHoldDone = false; // the hold did its work; what Windows makes of the release is not for the page
+    bool marginPressByFinger = false; // also the click Windows makes of a tap
+    bool marginHoldDone = false;      // the hold did its work; what Windows makes of the release is not for the page
     Point marginPressPt;
     int touchAboutPanArea = 0;
     int touchAboutPanAxis = 0;

@@ -1837,7 +1837,26 @@ static void DropPageRenders(DisplayModel* dm, int pageNo) {
     gRenderCache->FreePage(dm, pageNo);
 }
 
-static bool FindMarginGapAt(MainWindow* win, Point pt, MarginGap& out) {
+// A finger needs far more room than the gap has: as much as in the Android
+// reader, over the whole width. That reaches into the pages, so a link there
+// still goes first, and on pages shown tiny it takes only a part of them.
+static bool FingerHitsMarginGap(MainWindow* win, const MarginGap& g, Point pt) {
+    DisplayModel* dm = win->AsFixed();
+    int reach = DpiScale(win->hwndCanvas, 48) / 2;
+    for (int pageNo : {g.above, g.below}) {
+        if (pageNo) {
+            reach = std::min(reach, dm->GetPageInfo(pageNo)->pageOnScreen.dy / 4);
+        }
+    }
+    Rect r{g.gutter.x, g.center.y - reach, g.gutter.dx, 2 * reach};
+    if (!r.Contains(pt)) {
+        return false;
+    }
+    IPageElement* el = dm->GetElementAtPos(pt, nullptr);
+    return !el || !el->Is(kindPageElementDest);
+}
+
+static bool FindMarginGapAt(MainWindow* win, Point pt, MarginGap& out, bool byFinger = false) {
     DisplayModel* dm = win->AsFixed();
     if (!dm || !gGlobalPrefs->smartMargins) {
         return false;
@@ -1845,7 +1864,7 @@ static bool FindMarginGapAt(MainWindow* win, Point pt, MarginGap& out) {
     Vec<MarginGap> gaps;
     CollectMarginGaps(win->hwndCanvas, dm, gaps);
     for (const MarginGap& g : gaps) {
-        if (g.gutter.Contains(pt) || g.strip.Contains(pt)) {
+        if (g.gutter.Contains(pt) || g.strip.Contains(pt) || (byFinger && FingerHitsMarginGap(win, g, pt))) {
             out = g;
             return true;
         }
@@ -1855,7 +1874,7 @@ static bool FindMarginGapAt(MainWindow* win, Point pt, MarginGap& out) {
 
 static void ToggleMarginGap(MainWindow* win, Point pt, bool wholeDocument) {
     MarginGap g;
-    if (!FindMarginGapAt(win, pt, g)) {
+    if (!FindMarginGapAt(win, pt, g, win->marginPressByFinger)) {
         return;
     }
     DisplayModel* dm = win->AsFixed();
@@ -1885,12 +1904,14 @@ static void CancelMarginPress(MainWindow* win) {
 
 static bool StartMarginPress(MainWindow* win, Point pt, bool isTouch) {
     MarginGap g;
-    if (!FindMarginGapAt(win, pt, g)) {
+    bool byFinger = isTouch || IsMouseMessageFromTouch();
+    if (!FindMarginGapAt(win, pt, g, byFinger)) {
         return false;
     }
     constexpr UINT kHoldMs = 500;
     win->marginPressOn = true;
     win->marginPressIsTouch = isTouch;
+    win->marginPressByFinger = byFinger;
     win->marginHoldDone = false;
     win->marginPressPt = pt;
     SetTimer(win->hwndCanvas, kMarginHoldTimerID, kHoldMs, nullptr);
@@ -1901,7 +1922,7 @@ static bool StartMarginPress(MainWindow* win, Point pt, bool isTouch) {
 }
 
 static void MoveMarginPress(MainWindow* win, Point pt) {
-    int slack = DpiScale(win->hwndCanvas, 10);
+    int slack = DpiScale(win->hwndCanvas, win->marginPressByFinger ? 16 : 10);
     Point from = win->marginPressPt;
     if (win->marginPressOn && (std::abs(pt.x - from.x) > slack || std::abs(pt.y - from.y) > slack)) {
         CancelMarginPress(win);

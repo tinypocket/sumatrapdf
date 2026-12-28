@@ -152,11 +152,11 @@ export async function testit(): Promise<void> {
   writeFileSync(pdf, makePdf(4));
   const appdata = makeAppdata("touch-smart-margins", { sidebarOpen: false });
   // a fixed zoom: the stale tiles only came back when the zoom did not change,
-  // and at 50% both pages stay in view with the gap between them opened, even
-  // on a short landscape screen
+  // and at 33% both pages stay whole in view with every gap opened, even on a
+  // short landscape screen
   appendFileSync(
     join(appdata, "SumatraPDF-settings.txt"),
-    ["SmartMargins = true", "DefaultZoom = 50", "DefaultDisplayMode = continuous", ""].join("\n"),
+    ["SmartMargins = true", "DefaultZoom = 33", "DefaultDisplayMode = continuous", ""].join("\n"),
   );
 
   const proc = launchSumatra(["-appdata", appdata, pdf]);
@@ -238,6 +238,10 @@ export async function testit(): Promise<void> {
     };
     await hold(before.midX, gapY);
     const all = readView(canvas);
+    const rc = getWindowRect(canvas);
+    if (all.pages.length < 2 || all.pages[1].y1 >= rc.bottom - rc.top) {
+      throw new Error(`the window is too short to see both pages whole: ${JSON.stringify(all.pages)}`);
+    }
     if (pageDy(all, 0) !== pageDy(open, 0) || pageDy(all, 1) <= pageDy(open, 1)) {
       throw new Error(
         `holding the dots did not open every page: ${pageDy(open, 0)},${pageDy(open, 1)} -> ` +
