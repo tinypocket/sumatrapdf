@@ -4100,7 +4100,7 @@ void LoadModelIntoTab(WindowTab* tab) {
             dm->layoutSmartHeaderFooter != gGlobalPrefs->smartHeaderFooter ||
             dm->layoutHideFootnotes != gGlobalPrefs->hideFootnotes ||
             dm->layoutSameTextSize != gGlobalPrefs->smartWidthSameTextSize) {
-            gRenderCache->FreeForDisplayModel(dm);
+            gRenderCache->DropRendersForDisplayModel(dm);
             dm->RelayoutKeepingPlace();
         }
     }

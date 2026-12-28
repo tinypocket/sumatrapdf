@@ -343,23 +343,35 @@ int DisplayModel::PageMarginExpandedEdges(int pageNo) const {
             return e.edges;
         }
     }
-    return 0;
+    return allMarginsExpanded ? kPageEdgesAll : 0;
 }
 
 void DisplayModel::SetPageMarginExpanded(int pageNo, int edges, bool expanded) {
+    int before = PageMarginExpandedEdges(pageNo);
+    int now = expanded ? (before | edges) : (before & ~edges);
+    int usual = allMarginsExpanded ? kPageEdgesAll : 0;
     for (int i = 0; i < len(marginExpanded); i++) {
-        MarginExpansion& e = marginExpanded[i];
-        if (e.pageNo != pageNo) {
-            continue;
-        }
-        e.edges = expanded ? (e.edges | edges) : (e.edges & ~edges);
-        if (e.edges == 0) {
+        if (marginExpanded[i].pageNo == pageNo) {
             marginExpanded.RemoveAt(i);
+            break;
         }
-        return;
     }
-    if (expanded && edges != 0) {
-        marginExpanded.Append({pageNo, edges});
+    if (now != usual) {
+        marginExpanded.Append({pageNo, now});
+    }
+}
+
+void DisplayModel::SetAllMarginsExpanded(bool expanded) {
+    marginExpanded.Reset();
+    allMarginsExpanded = expanded;
+}
+
+// A change of the settings starts over: with every header given back by hand,
+// turning "Smart header & footer" on would do nothing.
+void DisplayModel::ForgetExpandedMarginsIfPrefsChanged() {
+    if (layoutSmartMargins != gGlobalPrefs->smartMargins ||
+        layoutSmartHeaderFooter != gGlobalPrefs->smartHeaderFooter) {
+        SetAllMarginsExpanded(false);
     }
 }
 
@@ -433,7 +445,7 @@ static void SmartMarginScanFinishedUi(SmartMarginScan* s) {
         }
         // bitmaps rendered before the crop was known are of the untrimmed
         // page and would be blitted as-is into the trimmed slots
-        gRenderCache->FreeForDisplayModel(dm);
+        gRenderCache->DropRendersForDisplayModel(dm);
         dm->RelayoutKeepingPlace();
         if (dm->cb) {
             dm->cb->SmartMarginScanProgress(dm, 1, 1);
@@ -480,7 +492,7 @@ void DisplayModel::InvalidateSmartMargins(bool rescan) {
     }
     // tiles rendered for the old crop don't fit the new page slots: the page
     // came out scaled and clipped until a zoom change re-rendered it
-    gRenderCache->FreeForDisplayModel(this);
+    gRenderCache->DropRendersForDisplayModel(this);
 }
 
 // The manual trim is deliberately independent of "smart margins": a scanned
@@ -1265,6 +1277,7 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
     }
 
     rotation = NormalizeRotation(newRotation);
+    ForgetExpandedMarginsIfPrefsChanged();
     layoutSmartMargins = gGlobalPrefs->smartMargins;
     layoutSmartHeaderFooter = gGlobalPrefs->smartHeaderFooter;
     layoutHideFootnotes = gGlobalPrefs->hideFootnotes;
@@ -1342,6 +1355,13 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
     canvasSize = layout.canvasSize;
     zoomReal = layout.zoomReal;
     CopyDocumentLayoutToPageInfo(this, layout);
+    for (int pageNo = 1; pageNo <= PageCount(); pageNo++) {
+        DocumentLayoutPage* page = layout.GetPage(pageNo);
+        PageInfo* pi = GetPageInfo(pageNo);
+        if (page && pi) {
+            pi->layoutBox = page->mediaBox;
+        }
+    }
 }
 
 void DisplayModel::ChangeStartPage(int newStartPage) {
@@ -2569,20 +2589,53 @@ void DisplayModel::SetScrollState(const ScrollState& state) {
     stableNavPoint.suppress = false;
 }
 
+// For when the pages' crops changed since the last layout. What is read stays
+// where it is on the screen: the top of the current page's text, or whatever of
+// it is at the top of the window. A header that comes back opens upwards, except
+// when the page itself begins at the top of the window: then it stays there.
 void DisplayModel::RelayoutKeepingPlace() {
+    ForgetExpandedMarginsIfPrefsChanged();
+    int pageNo = CurrentPageNo();
+    PageInfo* pi = ValidPageNo(pageNo) ? GetPageInfo(pageNo) : nullptr;
+    bool keep = pi && pi->isShown && !pi->layoutBox.IsEmpty() && viewPort.dy > 0 && pi->zoomReal > 0;
+    PointF place;
+    int placeY = keep ? pi->pageOnScreen.y : 0;
+    bool atPageTop = keep && std::abs(placeY) <= MulDiv(kSmartMarginGapDy, uiDpi, 96);
+    if (keep && !atPageTop) {
+        RectF before = pi->layoutBox;
+        RectF text = before.Intersect(PageDisplayBox(pageNo));
+        if (text.IsEmpty()) {
+            text = before;
+        }
+        RectF beforeDev = engine->Transform(before, pageNo, pi->zoomReal, rotation);
+        RectF textDev = engine->Transform(text, pageNo, pi->zoomReal, rotation);
+        float top = (float)pi->pageOnScreen.y;
+        placeY = std::max((int)roundf(top + textDev.y - beforeDev.y), 0);
+        PointF dev{textDev.x + textDev.dx / 2, beforeDev.y + (float)placeY - top};
+        place = engine->Transform(dev, pageNo, pi->zoomReal, rotation, true);
+    }
+
     ScrollState state = GetScrollState();
-    if (!IsSmartWidthZoom(zoomVirtual)) {
-        Relayout(zoomVirtual, rotation);
+    Relayout(zoomVirtual, rotation);
+    if (IsSmartWidthZoom(zoomVirtual)) {
+        // puts the text in the middle, and goes to the top of the page
+        stableNavPoint.suppress = true;
+        GoToPage(state.page, 0, false);
+        stableNavPoint.suppress = false;
+    } else {
         SetScrollState(state);
+    }
+    if (!keep || !pi->isShown) {
         return;
     }
-    // GoToPage puts the text in the middle, and goes to the top of the page
-    ReadingAnchor anchor = NoteReadingAnchor(this);
-    Relayout(zoomVirtual, rotation);
-    stableNavPoint.suppress = true;
-    GoToPage(state.page, 0, false);
-    RestoreReadingAnchor(this, anchor);
-    stableNavPoint.suppress = false;
+    RectF nowDev = engine->Transform(pi->layoutBox, pageNo, pi->zoomReal, rotation);
+    PointF dev = engine->Transform(place, pageNo, pi->zoomReal, rotation);
+    int nowY = pi->pageOnScreen.y + (atPageTop ? 0 : (int)roundf(dev.y - nowDev.y));
+    if (nowY != placeY) {
+        stableNavPoint.suppress = true;
+        ScrollYBy(nowY - placeY, false);
+        stableNavPoint.suppress = false;
+    }
 }
 
 // don't remember more than "enough" history entries (same number as Firefox uses)

@@ -268,6 +268,11 @@ static bool FreeIfFull(RenderCache* rc, const PageRenderRequest& req) {
 void RenderCache::Add(PageRenderRequest& req, Pixmap* bmp) {
     ScopedRecursiveMutex scope(&cacheAccess);
     ReportIf(!req.dm);
+    if (req.abort) {
+        // between the render thread's last look and here
+        FreePixmap(bmp);
+        return;
+    }
 
     req.rotation = NormalizeRotation(req.rotation);
     ReportIf(cacheCount > MAX_BITMAPS_CACHED);
@@ -410,6 +415,33 @@ void RenderCache::FreeForDisplayModel(DisplayModel* dm) {
             DropCacheEntryIfNotUsed(entry);
         }
     }
+}
+
+// For when the pages' crops changed: the tiles were made for the old ones, and
+// at an unchanged zoom nothing about them tells. That goes for the renders still
+// queued or in flight as well: they used to land in the cache afterwards, and
+// the page kept showing its header until something else dropped them.
+void RenderCache::DropRendersForDisplayModel(DisplayModel* dm) {
+    {
+        ScopedRecursiveMutex scope(&requestAccess);
+        int n = 0;
+        for (int i = 0; i < requestCount; i++) {
+            if (requests[i].dm == dm && requests[i].isTile) {
+                continue;
+            }
+            if (i != n) {
+                requests[n] = requests[i];
+            }
+            n++;
+        }
+        requestCount = n;
+        for (int i = 0; i < nRenderThreads; i++) {
+            if (curReqs[i] && curReqs[i]->dm == dm && curReqs[i]->isTile) {
+                AbortCurrentRequest(i);
+            }
+        }
+    }
+    FreeForDisplayModel(dm);
 }
 
 void RenderCache::FreeNotVisible() {
@@ -591,7 +623,7 @@ void RenderCache::RequestRendering(DisplayModel* dm, int pageNo, TilePosition ti
     for (int i = 0; i < nRenderThreads; i++) {
         auto* cr = curReqs[i];
         if (cr && (cr->pageNo == pageNo) && (cr->dm == dm) && (cr->tile == tile)) {
-            if ((cr->zoom == zoom) && (cr->rotation == rotation)) {
+            if ((cr->zoom == zoom) && (cr->rotation == rotation) && !cr->abort) {
                 /* we're already rendering exactly the same page */
                 return;
             }
@@ -743,6 +775,7 @@ bool RenderCache::Render(DisplayModel* dm, int pageNo, int rotation, float zoom,
     newRequest->pageNo = pageNo;
     newRequest->rotation = rotation;
     newRequest->zoom = zoom;
+    newRequest->isTile = tile != nullptr;
     if (tile) {
         newRequest->pageRect = GetTileRectUser(dm, pageNo, rotation, zoom, *tile);
         newRequest->tile = *tile;

@@ -8,7 +8,8 @@
 //     for the old crop and blitted them into the taller slot.
 //   - only the page above opened. The gap is its footer AND the header of the
 //     page below, and the header stayed cut.
-// And tapping the gap again has to put both back exactly as they were.
+// And tapping the gap again has to put both back exactly as they were. Holding
+// the dots does the same for the whole document.
 
 import { launchSumatra, waitForFrame, clickAt } from "./win-automation.ts";
 import {
@@ -19,7 +20,11 @@ import {
   sendMessage,
   setProcessDpiAware,
   sleep,
+  MK_LBUTTON,
+  packCoords,
   WM_CLOSE,
+  WM_LBUTTONDOWN,
+  WM_LBUTTONUP,
 } from "./winapi.ts";
 import { runStandalone, tmpPath } from "./util.ts";
 import { findTouchWindows, makeAppdata, waitFor } from "./touch-util.ts";
@@ -220,6 +225,29 @@ export async function testit(): Promise<void> {
     }
     if (closed.barDx !== before.barDx) {
       throw new Error(`closing the gap changed the page's scale: bar ${before.barDx}px -> ${closed.barDx}px`);
+    }
+
+    // Holding the dots does it for every page: the page above opens at its
+    // footer and the one below at both ends, which a tap never does.
+    const hold = async (x: number, y: number) => {
+      const lp = packCoords(x, y);
+      sendMessage(canvas, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+      await sleep(900);
+      sendMessage(canvas, WM_LBUTTONUP, 0, lp);
+      await sleep(2500);
+    };
+    await hold(before.midX, gapY);
+    const all = readView(canvas);
+    if (pageDy(all, 0) !== pageDy(open, 0) || pageDy(all, 1) <= pageDy(open, 1)) {
+      throw new Error(
+        `holding the dots did not open every page: ${pageDy(open, 0)},${pageDy(open, 1)} -> ` +
+          `${pageDy(all, 0)},${pageDy(all, 1)}`,
+      );
+    }
+    await hold(all.midX, Math.floor((all.pages[0].y1 + all.pages[1].y0) / 2));
+    const none = readView(canvas);
+    if (pageDy(none, 0) !== pageDy(before, 0) || pageDy(none, 1) !== pageDy(before, 1)) {
+      throw new Error(`holding the dots again did not shut every page: ${pageDy(none, 0)},${pageDy(none, 1)}`);
     }
   } finally {
     try {

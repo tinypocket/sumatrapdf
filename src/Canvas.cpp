@@ -1329,10 +1329,16 @@ bool IsDragDistance(int x1, int x2, int y1, int y2) {
 // Forward declaration
 static RectF CalculateResizedRect(MainWindow* win, int x, int y);
 
+static void MoveMarginPress(MainWindow* win, Point pt);
+
 static void OnMouseMove(MainWindow* win, int x, int y, WPARAM /*key*/) {
     DisplayModel* dm = win->AsFixed();
     // ReportIf(!dm); // can happen if reload fails, we delete DisplayModel
     if (!dm) return;
+    if (win->marginPressOn && !win->marginPressIsTouch) {
+        MoveMarginPress(win, Point{x, y});
+        return;
+    }
     if (DrawModeOnMouseMove(win, x, y)) {
         return;
     }
@@ -1682,8 +1688,9 @@ static bool IsFullPageImage(DisplayModel* dm, IPageElement* el, int pageNo) {
 // still cut, which is half of what the reader was after. A page with nothing
 // laid out above it (the first page, or any page in the one-at-a-time modes)
 // gets dots on its top edge too, so its header can be had back as well.
-// Only the gap that was tapped changes: the point is to rescue the odd page the
-// trim got wrong without giving up the setting everywhere.
+// A tap changes only that gap: the point is to rescue the odd page the trim got
+// wrong without giving up the setting everywhere. Holding it does the same for
+// the whole document.
 
 struct MarginGap {
     int above = 0; // page whose bottom edge is at this gap, 0 for none
@@ -1846,20 +1853,69 @@ static bool FindMarginGapAt(MainWindow* win, Point pt, MarginGap& out) {
     return false;
 }
 
-static bool ToggleSmartMarginAtPoint(MainWindow* win, int x, int y) {
+static void ToggleMarginGap(MainWindow* win, Point pt, bool wholeDocument) {
     MarginGap g;
-    if (!FindMarginGapAt(win, Point{x, y}, g)) {
-        return false;
+    if (!FindMarginGapAt(win, pt, g)) {
+        return;
     }
     DisplayModel* dm = win->AsFixed();
-    SetMarginGapOpen(dm, g, !MarginGapOpen(dm, g));
-    DropPageRenders(dm, g.above);
-    DropPageRenders(dm, g.below);
-    ScrollState state = dm->GetScrollState();
-    dm->Relayout(dm->GetZoomVirtual(), dm->GetRotation());
-    dm->SetScrollState(state);
+    bool open = !MarginGapOpen(dm, g);
+    if (wholeDocument) {
+        dm->SetAllMarginsExpanded(open);
+        gRenderCache->DropRendersForDisplayModel(dm);
+    } else {
+        SetMarginGapOpen(dm, g, open);
+        DropPageRenders(dm, g.above);
+        DropPageRenders(dm, g.below);
+    }
+    dm->RelayoutKeepingPlace();
     win->RedrawAll(true);
+}
+
+static void CancelMarginPress(MainWindow* win) {
+    if (!win->marginPressOn) {
+        return;
+    }
+    win->marginPressOn = false;
+    KillTimer(win->hwndCanvas, kMarginHoldTimerID);
+    if (!win->marginPressIsTouch && GetCapture() == win->hwndCanvas) {
+        ReleaseCapture();
+    }
+}
+
+static bool StartMarginPress(MainWindow* win, Point pt, bool isTouch) {
+    MarginGap g;
+    if (!FindMarginGapAt(win, pt, g)) {
+        return false;
+    }
+    constexpr UINT kHoldMs = 500;
+    win->marginPressOn = true;
+    win->marginPressIsTouch = isTouch;
+    win->marginHoldDone = false;
+    win->marginPressPt = pt;
+    SetTimer(win->hwndCanvas, kMarginHoldTimerID, kHoldMs, nullptr);
+    if (!isTouch) {
+        SetCapture(win->hwndCanvas);
+    }
     return true;
+}
+
+static void MoveMarginPress(MainWindow* win, Point pt) {
+    int slack = DpiScale(win->hwndCanvas, 10);
+    Point from = win->marginPressPt;
+    if (win->marginPressOn && (std::abs(pt.x - from.x) > slack || std::abs(pt.y - from.y) > slack)) {
+        CancelMarginPress(win);
+    }
+}
+
+static void OnMarginHoldTimer(MainWindow* win) {
+    KillTimer(win->hwndCanvas, kMarginHoldTimerID);
+    if (!win->marginPressOn) {
+        return;
+    }
+    CancelMarginPress(win);
+    win->marginHoldDone = true;
+    ToggleMarginGap(win, win->marginPressPt, true);
 }
 
 static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
@@ -1875,7 +1931,7 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
     if (ContentEditOnMouseDown(win, x, y)) {
         return;
     }
-    if (ToggleSmartMarginAtPoint(win, x, y)) {
+    if (StartMarginPress(win, Point{x, y}, false)) {
         return;
     }
 
@@ -2040,6 +2096,11 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
 }
 
 static void OnMouseLeftButtonUp(MainWindow* win, int x, int y, WPARAM key) {
+    if (win->marginPressOn && !win->marginPressIsTouch) {
+        CancelMarginPress(win);
+        ToggleMarginGap(win, win->marginPressPt, false);
+        return;
+    }
     if (DrawModeOnMouseUp(win, x, y)) {
         return;
     }
@@ -3591,6 +3652,7 @@ static LRESULT OnGesture(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp) {
 
     switch (gi.dwID) {
         case GID_ZOOM: {
+            CancelMarginPress(win);
             auto curr = (float)LowerU64(gi.ullArguments);
             bool isBegin = gi.dwFlags & GF_BEGIN;
             if (!isBegin) {
@@ -3608,6 +3670,7 @@ static LRESULT OnGesture(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp) {
             // Flicking left or right changes the page,
             // panning moves the document in the scroll window
             if (gi.dwFlags == GF_BEGIN) {
+                CancelMarginPress(win);
                 touchState.panStarted = true;
                 touchState.panPos = gi.ptsLocation;
                 touchState.panScrollOrigX = GetScrollPos(win->hwndCanvas, SB_HORZ);
@@ -3727,6 +3790,7 @@ static LRESULT OnGesture(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp) {
 #endif
 
 // POINTER_INPUT_TYPE values
+#define SUMATRA_PT_TOUCH 2
 #define SUMATRA_PT_PEN 3
 
 // pointer message flags (in HIWORD of wParam)
@@ -3785,6 +3849,28 @@ static void EnsurePointerApiLoaded() {
     }
 }
 
+// Fingers: the tap still comes as a click, which Windows sends when the finger
+// is lifted; a hold would come as a right-click then.
+static void MarginPressOnTouch(MainWindow* win, UINT msg, Point pt) {
+    if (msg == WM_POINTERDOWN) {
+        bool isSecondFinger = win->marginPressOn;
+        CancelMarginPress(win);
+        win->marginHoldDone = false;
+        if (!isSecondFinger && !IsDrawModeOn(win)) {
+            StartMarginPress(win, pt, true);
+        }
+        return;
+    }
+    if (!win->marginPressIsTouch) {
+        return;
+    }
+    if (msg == WM_POINTERUP) {
+        CancelMarginPress(win);
+        return;
+    }
+    MoveMarginPress(win, pt);
+}
+
 // handle WM_POINTER* messages for pen input by translating to mouse handlers
 // pen input on Windows 8+ generates WM_POINTER* instead of WM_LBUTTON*
 // and gesture configuration can prevent automatic promotion to mouse messages
@@ -3797,6 +3883,10 @@ static bool OnPointerMessage(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LP
     UINT32 pointerId = LOWORD(wp);
     DWORD pointerType = 0;
     if (!DynGetPointerType(pointerId, &pointerType)) {
+        return false;
+    }
+    if (pointerType == SUMATRA_PT_TOUCH) {
+        MarginPressOnTouch(win, msg, HwndScreenToClient(hwnd, Point(GET_X_LPARAM(lp), GET_Y_LPARAM(lp))));
         return false;
     }
     // only handle pen input; let mouse and touch go through normal paths
@@ -3853,6 +3943,10 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
 
     int x = GET_X_LPARAM(lp);
     int y = GET_Y_LPARAM(lp);
+    bool isButton = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP;
+    if (isButton && win->marginHoldDone && IsMouseMessageFromTouch()) {
+        return 0;
+    }
     switch (msg) {
         case WM_PAINT:
             if (gRedrawLog) {
@@ -4187,6 +4281,10 @@ static void OnTimer(MainWindow* win, HWND hwnd, WPARAM timerId) {
         case kLibraryScrollTimerID:
             // Library scroll easing / fling; stops itself when it settles
             HomePageKineticTick(win);
+            break;
+
+        case kMarginHoldTimerID:
+            OnMarginHoldTimer(win);
             break;
 
         case kAboutHoldTimerID:

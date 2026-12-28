@@ -26,6 +26,8 @@ struct PageInfo {
        Represents display rectangle for a given page.
        Calculated in DisplayModel::Relayout() */
     Rect pos{};
+    // the part of the page that pos is the place of (see PageDisplayBox)
+    RectF layoutBox{};
 
     /* data that changes due to scrolling. Calculated in DisplayModel::RecalcVisibleParts() */
     float visibleRatio; /* (0.0 = invisible, 1.0 = fully visible) */
@@ -161,6 +163,7 @@ struct DisplayModel : DocController {
     int PageMarginTrimmedEdges(int pageNo) const;
     int PageMarginExpandedEdges(int pageNo) const;
     void SetPageMarginExpanded(int pageNo, int edges, bool expanded);
+    void SetAllMarginsExpanded(bool expanded);
     // device-space offset of the display box within the media box at this
     // zoom/rotation; zero unless smart margins trimmed something
     PointF PageCropOffset(int pageNo, float zoom) const;
@@ -169,7 +172,9 @@ struct DisplayModel : DocController {
     int GetRotation() const;
     float GetZoomReal(int pageNo) const;
     void Relayout(float zoomVirtual, int rotation);
-    // edges the user un-trimmed by hand (see PageDisplayBox)
+    // edges the user un-trimmed by hand (see PageDisplayBox); a page that isn't
+    // in the list has all of them, or none, as allMarginsExpanded says
+    bool allMarginsExpanded = false;
     struct MarginExpansion {
         int pageNo = 0;
         int edges = 0;
@@ -266,6 +271,7 @@ struct DisplayModel : DocController {
     void SetScrollState(const ScrollState& state);
     // for when settings or a finished scan change how the pages are laid out
     void RelayoutKeepingPlace();
+    void ForgetExpandedMarginsIfPrefsChanged();
 
     void CopyNavHistory(DisplayModel& orig);
 

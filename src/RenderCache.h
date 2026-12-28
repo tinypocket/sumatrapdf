@@ -88,6 +88,7 @@ struct PageRenderRequest {
     int rotation = 0;
     float zoom = 0.f;
     TilePosition tile;
+    bool isTile = false; // for the view; otherwise of a given rectangle, for a thumbnail
 
     RectF pageRect; // calculated from TilePosition
     bool abort = false;
@@ -212,6 +213,7 @@ struct RenderCache {
     bool IsRenderingFor(DisplayModel* dm);
     bool Exists(DisplayModel* dm, int pageNo, int rotation, float zoom = kInvalidZoom, TilePosition* tile = nullptr);
     void FreeForDisplayModel(DisplayModel* dm);
+    void DropRendersForDisplayModel(DisplayModel* dm);
     void KeepForDisplayModel(DisplayModel* oldDm, DisplayModel* newDm);
     void Invalidate(DisplayModel* dm, int pageNo, RectF rect);
     // returns how much time in ms has past since the most recent rendering

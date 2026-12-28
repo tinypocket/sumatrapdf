@@ -888,7 +888,7 @@ void DeleteDrawMode(MainWindow* win) {
 
 // A tap or drag with a finger reaches the canvas as a mouse message that
 // Windows synthesized from touch; it carries this signature.
-static bool IsMouseMessageFromTouch() {
+bool IsMouseMessageFromTouch() {
     LPARAM extra = GetMessageExtraInfo();
     constexpr LPARAM kSignatureMask = (LPARAM)0xFFFFFF00;
     constexpr LPARAM kSignature = (LPARAM)0xFF515700;
