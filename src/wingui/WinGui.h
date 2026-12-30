@@ -605,6 +605,8 @@ struct Splitter : Wnd {
         bool isLive = true;
         COLORREF backgroundColor = kColorUnset;
         int paintThickness = 0; // 0 paints the full hit target
+        // the painted line is at the left / top of the hit target, not its middle
+        bool paintAtStart = false;
         bool transparentBackground = false;
         int dragThreshold = 0;
     };
@@ -625,6 +627,7 @@ struct Splitter : Wnd {
     SplitterType type = SplitterType::Horiz;
     bool isLive = true;
     int paintThickness = 0;
+    bool paintAtStart = false;
     bool transparentBackground = false;
     int dragThreshold = 0;
     MoveHandler onMove;

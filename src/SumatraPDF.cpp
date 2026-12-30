@@ -2669,6 +2669,7 @@ static void CreateSidebar(MainWindow* win) {
         args.parent = win->hwndFrame;
         args.type = SplitterType::Vert;
         args.paintThickness = gGlobalPrefs->touchChrome ? kSidebarSplitterVisualDx : 0;
+        args.paintAtStart = true;
         args.transparentBackground = gGlobalPrefs->touchChrome;
         args.dragThreshold = gGlobalPrefs->touchChrome ? DpiScale(win->hwndFrame, kSidebarSplitterDragThreshold) : 0;
         win->sidebarSplitter = new Splitter();
@@ -6633,9 +6634,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
             Rect rFav(rc.x, rc.y + toc.dy, toc.dx, rc.dy - toc.dy);
             dh.MoveWindow(win->hwndFavBox, rFav);
         }
-        int splitterHitDx = IsTouchChrome(win) ? DpiScale(win->hwndFrame, kSidebarSplitterHitDx) : kSplitterDx;
-        int splitterX = rc.x + toc.dx - (splitterHitDx - kSplitterDx) / 2;
-        Rect rSplitH(splitterX, rc.y, splitterHitDx, rc.dy);
+        int splitterHitDx = IsTouchChrome(win) ? DpiScale(win->hwndFrame, kPanelSplitterHitDx) : kSplitterDx;
+        // all of it on the document's side: over the panel it would cover the
+        // panel's scroll bar, which then can't be grabbed
+        Rect rSplitH(rc.x + toc.dx, rc.y, splitterHitDx, rc.dy);
         dh.MoveWindow(win->sidebarSplitter->hwnd, rSplitH);
 
         rc.x += toc.dx + kSplitterDx;

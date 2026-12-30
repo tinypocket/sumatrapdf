@@ -28,6 +28,11 @@ static const WCHAR* kResizeOverlayClass = L"SplitterResizeOverlayWnd";
 #define WM_POINTERCAPTURECHANGED 0x024C
 #endif
 
+// where the painted line starts in a hit target of the given size
+static int SplitterLineOffset(Splitter* splitter, int size, int thickness) {
+    return splitter->paintAtStart ? 0 : (size - thickness) / 2;
+}
+
 static void OnSplitterPaint(Splitter* splitter) {
     HWND hwnd = splitter->hwnd;
     PAINTSTRUCT ps;
@@ -41,10 +46,10 @@ static void OnSplitterPaint(Splitter* splitter) {
     int thickness = splitter->paintThickness;
     if (thickness > 0) {
         if (splitter->type == SplitterType::Vert) {
-            line.x = (rc.dx - thickness) / 2;
+            line.x = SplitterLineOffset(splitter, rc.dx, thickness);
             line.dx = thickness;
         } else {
-            line.y = (rc.dy - thickness) / 2;
+            line.y = SplitterLineOffset(splitter, rc.dy, thickness);
             line.dy = thickness;
         }
     }
@@ -159,6 +164,7 @@ HWND Splitter::Create(const CreateArgs& args) {
     isLive = args.isLive;
     type = args.type;
     paintThickness = args.paintThickness;
+    paintAtStart = args.paintAtStart;
     transparentBackground = args.transparentBackground;
     dragThreshold = args.dragThreshold;
     auto bgCol = args.backgroundColor;
@@ -209,7 +215,7 @@ static void BeginSplitterDrag(Splitter* splitter, Point parentPos) {
     int thickness = splitter->paintThickness > 0 ? splitter->paintThickness : size;
     int windowPos =
         splitter->type == SplitterType::Vert ? splitterRc.x - parentOrigin.x : splitterRc.y - parentOrigin.y;
-    splitter->dragStartSplitterPos = windowPos + (size - thickness) / 2;
+    splitter->dragStartSplitterPos = windowPos + SplitterLineOffset(splitter, size, thickness);
     splitter->isDragging = splitter->dragThreshold <= 0;
     if (!splitter->isLive && splitter->isDragging) {
         UpdateResizeOverlay(splitter, parentPos);

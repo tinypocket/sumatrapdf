@@ -76,6 +76,7 @@ import { testit as ghsaCrhmW5qrWjj4 } from "./security-ghsa-crhm-w5qr-wjj4.ts";
 import { testit as touchBrowserDownload } from "./touch-browser-download.ts";
 import { testit as touchFavoritesOpen } from "./touch-favorites-open.ts";
 import { testit as touchPaneNoToc } from "./touch-pane-no-toc.ts";
+import { testit as touchPanelScrollbar } from "./touch-panel-scrollbar.ts";
 import { testit as touchSettingsScroll } from "./touch-settings-scroll.ts";
 import { testit as touchSidebarPref } from "./touch-sidebar-pref.ts";
 import { testit as touchSmartMargins } from "./touch-smart-margins.ts";
@@ -147,6 +148,7 @@ const tests: [string, () => void | Promise<void>][] = [
   ["touch-browser-download", touchBrowserDownload],
   ["touch-favorites-open", touchFavoritesOpen],
   ["touch-pane-no-toc", touchPaneNoToc],
+  ["touch-panel-scrollbar", touchPanelScrollbar],
   ["touch-settings-scroll", touchSettingsScroll],
   ["touch-sidebar-pref", touchSidebarPref],
   ["touch-smart-margins", touchSmartMargins],

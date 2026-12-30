@@ -49,6 +49,7 @@
 #define kPanelPageFontSize 14
 #define kSidebarSplitterVisualDx 5
 #define kSidebarSplitterHitDx 36
+#define kPanelSplitterHitDx 20 // from the divider to where the toolbar's page box starts
 #define kSidebarSplitterDragThreshold 8
 #define kSidebarCollapseDy 28
 #define kSidebarToggleTop 26
